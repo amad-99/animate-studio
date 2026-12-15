@@ -1,0 +1,384 @@
+"""Unified CLI for Anime Motion Studio (invoked by the Claude Code skill and /animate).
+
+    python scripts/cli.py --mode photo  --input art.png [--input more.png] --style ghibli-painterly
+    python scripts/cli.py --mode manga  --input page1.png page2.png   (or a folder of pages)
+    python scripts/cli.py --mode script --input examples/sample_script.json
+    python scripts/cli.py --mode script --input "Scene 1: A girl on a rooftop at night in the rain"
+    python scripts/cli.py --list-styles
+    python scripts/cli.py --self-test
+
+Common: --style --duration --fps --voiceover --bgm --output (see --help for everything).
+``--duration`` is the target length of the whole video (photo mode defaults to 8 s per image).
+Progress goes to stderr; the last stdout line is a JSON summary: {"output": ..., "duration": ...}.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from PIL import Image, ImageOps  # noqa: E402
+
+from scripts import __version__  # noqa: E402
+from scripts.atmosphere import PARTICLE_KINDS, TRANSITIONS, LightRays, ParticleSystem  # noqa: E402
+from scripts.ken_burns import MOTIONS, KenBurns, LayeredParallax, prepare_source  # noqa: E402
+from scripts.renderer import CaptionTrack, Clip, Timeline, encode, find_ffmpeg, log  # noqa: E402
+from scripts.style_engine import StyleEngine, list_styles, load_style  # noqa: E402
+
+MODES = ["photo", "manga", "script"]
+ASPECTS = {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (1080, 1080), "4:3": (1024, 768), "21:9": (1680, 720)}
+
+
+# ----------------------------------------------------------------------------- shared helpers
+def resolve_size(args, style: dict):
+    bw, bh = ASPECTS[args.aspect]
+    w, h = args.width or bw, args.height or bh
+    if args.width and not args.height:
+        h = round(args.width * bh / bw)
+    if args.height and not args.width:
+        w = round(args.height * bw / bh)
+    fps = args.fps or int(style["motion"].get("fps", 24))
+    if args.preview:
+        w, h = w // 2, h // 2
+        fps = args.fps or 12
+    return (max(2, w // 2 * 2), max(2, h // 2 * 2)), fps
+
+
+def output_path(args) -> Path:
+    if args.output:
+        p = Path(args.output)
+        return p if p.suffix else p.with_suffix(".mp4")
+    return Path("outputs") / f"{args.mode}_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
+
+
+def with_effects(render, size, particles: str, density: float, seed: int, rays: LightRays | None = None):
+    """Wrap a clip renderer with particles and light rays (applied before transitions)."""
+    ps = ParticleSystem(particles, size, density, seed) if particles and particles != "none" else None
+    if ps is None and rays is None:
+        return render
+
+    def fx(t):
+        img = render(t)
+        if rays is not None:
+            img = rays.render(img, t)
+        if ps is not None:
+            img = ps.render(img, t)
+        return img
+    return fx
+
+
+def load_image(path) -> Image.Image:
+    p = Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(f"Image not found: {p}")
+    return ImageOps.exif_transpose(Image.open(p)).convert("RGB")
+
+
+def parse_focus(s):
+    if not s:
+        return None
+    x, y = (float(v) for v in s.split(","))
+    return (min(max(x, 0.0), 1.0), min(max(y, 0.0), 1.0))
+
+
+def style_particles(args, style) -> tuple[str, float]:
+    at = style["atmosphere"]
+    kind = at.get("particle_type", "none") if args.particles == "auto" else args.particles
+    density = args.density if args.density is not None else float(at.get("particle_density", 0.6))
+    return kind, density
+
+
+def deliver(clips, args, size, fps, engine: StyleEngine, extra: dict | None = None) -> dict:
+    """Encode clips (+ film finish and captions), mix audio, print and return a JSON summary."""
+    tl = Timeline(clips)
+    out = output_path(args)
+    captions = CaptionTrack(tl.caption_cues(), size, engine.style) if any(c.caption for c in clips) else None
+
+    def post(img, i, t):
+        img = engine.finish(img, i)
+        return captions.draw(img, t) if captions else img
+
+    has_audio = bool(args.voiceover or args.bgm)
+    target = out.with_name(out.stem + ".silent.mp4") if has_audio and find_ffmpeg() else out
+    log(f"Rendering {tl.total:.1f}s @ {size[0]}x{size[1]} {fps}fps, style '{engine.name}', {len(clips)} clip(s)")
+    t0 = time.time()
+    written = encode(tl, target, size, fps, post, crf=args.crf)
+    if has_audio and written.suffix == ".mp4":
+        from scripts.audio_mixer import mix_audio
+        log("Mixing audio ...")
+        mix_audio(written, out, args.voiceover, args.bgm, tl.total, args.bgm_volume, duck=not args.no_duck)
+        written.unlink(missing_ok=True)
+        written = out
+    summary = {"output": str(written.resolve()), "mode": args.mode, "duration": round(tl.total, 2),
+               "size": list(size), "fps": fps, "style": engine.name, "clips": len(clips),
+               "seconds_to_render": round(time.time() - t0, 1)}
+    if written.suffix != ".mp4":
+        summary["warning"] = "FFmpeg not found: wrote a GIF preview instead of MP4 (see README)."
+    summary.update(extra or {})
+    log(f"Done: {written}")
+    print(json.dumps(summary))
+    return summary
+
+
+# ----------------------------------------------------------------------------- mode (a): photo
+def run_photo(args):
+    style = load_style(args.style)
+    engine = StyleEngine(style, args.seed)
+    size, fps = resolve_size(args, style)
+    particles, density = style_particles(args, style)
+    rays_amt = float(style["atmosphere"].get("light_rays", 0))
+    mo = style["motion"]
+    n = len(args.input)
+    tdur = float(mo["transition_duration"])
+    per = (args.duration + tdur * (n - 1)) / n if args.duration else 8.0
+    zmax = max(mo["zoom_range"]) + 0.05
+    clips = []
+    for i, path in enumerate(args.input):
+        img = engine.grade(prepare_source(load_image(path), size, zmax))
+        kb = KenBurns(img, size, per, args.motion, style, args.seed + i, parse_focus(args.focus),
+                      parallax=args.parallax)
+        rays = LightRays(size, rays_amt, seed=args.seed + i) if rays_amt > 0 else None
+        render = with_effects(kb.render, size, particles, density, args.seed + i, rays)
+        cap = args.caption[i] if args.caption and i < len(args.caption) else None
+        clips.append(Clip(per, render, args.transition or mo["transition_type"], tdur, cap, Path(path).name))
+        log(f"  {Path(path).name}: motion={kb.path.motion} parallax={kb.path.parallax:.2f} {per:.1f}s")
+    return deliver(clips, args, size, fps, engine)
+
+
+# ----------------------------------------------------------------------------- mode (b): manga
+def run_manga(args):
+    from scripts.manga_sequencer import build_clips, collect_pages
+    style = load_style(args.style)
+    engine = StyleEngine(style, args.seed)
+    size, fps = resolve_size(args, style)
+    pages = collect_pages(args.input)
+    out = output_path(args)
+    args.output = str(out)
+    debug_dir = out.parent / (out.stem + "_panels") if args.debug_panels else None
+    clips = build_clips(pages, size, engine, rtl=not args.ltr, panel_duration=args.panel_duration,
+                        speed_lines=args.speed_lines, establish=args.establish, seed=args.seed,
+                        transition=args.transition, min_area=args.min_panel, debug_dir=debug_dir,
+                        total_duration=args.duration)
+    if args.particles not in ("auto", "none"):   # manga stays clean unless particles are requested
+        kind, density = style_particles(args, style)
+        for i, c in enumerate(clips):
+            c.render = with_effects(c.render, size, kind, density, args.seed + i)
+    extra = {"pages": len(pages), "panels": len(clips)}
+    if debug_dir:
+        extra["panel_debug_dir"] = str(debug_dir.resolve())
+    return deliver(clips, args, size, fps, engine, extra)
+
+
+# ----------------------------------------------------------------------------- mode (c): script
+def run_script(args):
+    from scripts import api_hooks
+    from scripts.renderer import VideoFileClip
+    from scripts.script_storyboard import contact_sheet, flatten, paint_scene, parse_script, storyboard_to_json
+
+    src = " ".join(args.input)
+    board = parse_script(src)
+    style = load_style(args.style or board.get("style"))
+    engine = StyleEngine(style, args.seed)
+    if board.get("resolution") and not (args.width or args.height):
+        args.width, args.height = (int(v) for v in board["resolution"])
+    if board.get("fps") and not args.fps:
+        args.fps = int(board["fps"])
+    size, fps = resolve_size(args, style)
+    args.voiceover = args.voiceover or board.get("voiceover")
+    args.bgm = args.bgm or board.get("bgm")
+    shots = board["scenes"]
+    mo = style["motion"]
+    tdur = float(mo["transition_duration"])
+
+    if args.scene_duration:
+        for s in shots:
+            s.duration = args.scene_duration
+    target = args.duration
+    if args.fit_voiceover and args.voiceover:
+        from scripts.audio_mixer import probe_duration
+        vd = probe_duration(args.voiceover)
+        if vd:
+            target = vd + 0.8
+    if target:
+        overlap = tdur * (len(shots) - 1)
+        k = (target + overlap) / max(sum(s.duration for s in shots), 1e-6)
+        for s in shots:
+            s.duration = round(max(1.0, s.duration * k), 2)
+        log(f"  scene timing scaled x{k:.2f} to fit {target:.1f}s")
+
+    out = output_path(args)
+    args.output = str(out)
+    _, density = style_particles(args, style)
+    rays_amt = float(style["atmosphere"].get("light_rays", 0))
+    use_api = args.use_api and (api_hooks.image_api_configured() or api_hooks.video_api_configured())
+    if args.use_api and not use_api:
+        log("[info] --use-api given but ANIME_IMAGE_API_URL / ANIME_VIDEO_API_URL are not set; painting offline.")
+
+    clips, thumbs = [], []
+    for s in shots:
+        log(f"  scene {s.index + 1}/{len(shots)}: {s.setting}/{s.time_of_day} cam={s.camera} "
+            f"fx={s.weather or '-'} {s.duration:.1f}s")
+        meta = {"sun": (0.2, 0.05)}
+        render = thumb = None
+        if s.video and Path(s.video).is_file():
+            vc = VideoFileClip(s.video, size, fps, s.duration)
+            render, thumb = vc.render, vc.render(0)
+        else:
+            img = load_image(s.image) if s.image else None
+            if img is None and use_api:
+                img = api_hooks.generate_image(s.prompt, (size[0] * 5 // 4, size[1] * 5 // 4), style["name"], s.seed)
+                if api_hooks.video_api_configured():
+                    vp = api_hooks.generate_video(s.prompt, size, s.duration, style["name"], s.seed, img)
+                    if vp:
+                        vc = VideoFileClip(vp, size, fps, s.duration)
+                        render, thumb = vc.render, vc.render(0)
+            if render is None and img is not None:
+                img = engine.grade(prepare_source(img, size, max(mo["zoom_range"]) + 0.05))
+                kb = KenBurns(img, size, s.duration, s.camera, style, s.seed)
+                render, thumb = kb.render, img
+            elif render is None:
+                layers, meta = paint_scene(s, size, style)
+                layers = [(engine.grade(layer), d) for layer, d in layers]
+                lp = LayeredParallax(layers, size, s.duration, s.camera, style, s.seed)
+                render, thumb = lp.render, flatten(layers)
+        thumbs.append(thumb)
+        if args.storyboard_only:
+            continue
+        particles = s.weather or "none"
+        if args.particles != "auto":
+            particles = args.particles
+        rays = None
+        if rays_amt > 0 and s.time_of_day != "night" and s.weather not in ("rain", "snow"):
+            sx, sy = meta["sun"]
+            rays = LightRays(size, rays_amt, origin=(sx, min(sy, 0.3) - 0.1), seed=s.seed)
+        render = with_effects(render, size, particles, density, s.seed, rays)
+        tr = s.transition or args.transition or mo["transition_type"]
+        clips.append(Clip(s.duration, render, tr, tdur, None if args.no_captions else (s.caption or None),
+                          f"scene{s.index + 1}"))
+
+    sb_json = out.with_name(out.stem + "_storyboard.json")
+    sb_png = out.with_name(out.stem + "_storyboard.png")
+    sb_json.parent.mkdir(parents=True, exist_ok=True)
+    data = storyboard_to_json(board)
+    data["style"] = style["name"]
+    sb_json.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    contact_sheet(board, thumbs, sb_png)
+    log(f"Storyboard: {sb_json}  +  {sb_png}")
+    extra = {"storyboard_json": str(sb_json.resolve()), "storyboard_png": str(sb_png.resolve()), "scenes": len(shots)}
+    if args.storyboard_only:
+        summary = {"output": None, "mode": "script", **extra,
+                   "duration": round(sum(s.duration for s in shots) - tdur * (len(shots) - 1), 2)}
+        print(json.dumps(summary))
+        return summary
+    return deliver(clips, args, size, fps, engine, extra)
+
+
+# ----------------------------------------------------------------------------- misc
+def list_styles_cmd():
+    rows = []
+    for name in list_styles():
+        st = load_style(name)
+        rows.append({"name": name, "display_name": st.get("display_name", name),
+                     "description": st.get("description", ""),
+                     "particle_type": st["atmosphere"]["particle_type"],
+                     "transition_type": st["motion"]["transition_type"]})
+        log(f"  {name:20s} {st.get('description', '')}")
+    print(json.dumps({"styles": rows}))
+
+
+def build_parser():
+    p = argparse.ArgumentParser(
+        prog="anime-motion-studio",
+        description="Anime-style motion video generator (photo / manga / script modes).",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    p.add_argument("--mode", choices=MODES, help="photo: animate still image(s); manga: sequence panels; "
+                                                 "script: text/JSON script -> multi-scene video")
+    p.add_argument("--input", "-i", nargs="+", action="extend", default=None,
+                   help="image(s) / page(s) / folder / script file, or inline script text in script mode")
+    p.add_argument("--output", "--out", "-o", default=None, help="output .mp4 (default outputs/<mode>_<time>.mp4)")
+    p.add_argument("--style", default=None, help=f"preset name or JSON path ({', '.join(list_styles())})")
+    p.add_argument("--duration", type=float, default=None,
+                   help="target total length in seconds (photo default: 8 s per image)")
+    p.add_argument("--fps", type=int, default=None, help="frames per second (default: the style's fps)")
+    p.add_argument("--voiceover", default=None, help="narration audio file (kept clear)")
+    p.add_argument("--bgm", default=None, help="background music (looped, ducked under voice)")
+    p.add_argument("--list-styles", action="store_true", help="list style presets and exit")
+    p.add_argument("--self-test", action="store_true", help="check dependencies and render a test clip")
+
+    o = p.add_argument_group("look & output")
+    o.add_argument("--aspect", default="16:9", choices=list(ASPECTS))
+    o.add_argument("--width", type=int, default=None)
+    o.add_argument("--height", type=int, default=None)
+    o.add_argument("--preview", action="store_true", help="fast draft: half size, 12 fps")
+    o.add_argument("--crf", type=int, default=18, help="H.264 quality (lower = better/larger)")
+    o.add_argument("--seed", type=int, default=7, help="random seed (same seed = same video)")
+    o.add_argument("--particles", default="auto", choices=["auto"] + PARTICLE_KINDS,
+                   help="auto = style default (photo) / scene weather (script) / none (manga)")
+    o.add_argument("--density", type=float, default=None, help="particle density multiplier")
+    o.add_argument("--transition", default=None, choices=TRANSITIONS, help="override the style's transition")
+    o.add_argument("--bgm-volume", type=float, default=0.22)
+    o.add_argument("--no-duck", action="store_true", help="do not duck BGM under the voiceover")
+
+    a = p.add_argument_group("photo mode")
+    a.add_argument("--motion", default="auto", choices=MOTIONS)
+    a.add_argument("--focus", default=None, help="zoom target x,y in 0..1, e.g. 0.6,0.4")
+    a.add_argument("--parallax", type=float, default=None, help="depth strength override (0 = flat)")
+    a.add_argument("--caption", action="append", help="caption for each image (repeatable)")
+
+    m = p.add_argument_group("manga mode")
+    m.add_argument("--ltr", action="store_true", help="left-to-right reading order (default right-to-left)")
+    m.add_argument("--panel-duration", type=float, default=None, help="base seconds per panel")
+    m.add_argument("--speed-lines", choices=["auto", "always", "never"], default=None)
+    m.add_argument("--establish", action="store_true", help="show each full page before its panels")
+    m.add_argument("--min-panel", type=float, default=0.015, help="minimum panel area (fraction of page)")
+    m.add_argument("--debug-panels", action="store_true", help="save pages with detected panels outlined")
+
+    s = p.add_argument_group("script mode")
+    s.add_argument("--storyboard-only", action="store_true", help="write storyboard JSON + contact sheet only")
+    s.add_argument("--use-api", action="store_true", help="use ANIME_IMAGE/VIDEO_API_URL hooks if configured")
+    s.add_argument("--scene-duration", type=float, default=None, help="force every scene to this length")
+    s.add_argument("--fit-voiceover", action="store_true", help="fit total length to the voiceover")
+    s.add_argument("--no-captions", action="store_true")
+
+    t = p.add_argument_group("self-test")
+    t.add_argument("--keep", action="store_true", help="keep the self-test clip in outputs/")
+    t.add_argument("--quick", action="store_true", help="self-test at low resolution")
+    return p
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.self_test:
+            from scripts.self_test import run
+            sys.exit(run(keep=args.keep, quick=args.quick))
+        if args.list_styles:
+            return list_styles_cmd()
+        if not args.mode or not args.input:
+            parser.error("--mode and --input are required (or use --list-styles / --self-test)")
+        if args.duration is not None and args.duration <= 0:
+            parser.error("--duration must be positive")
+        return {"photo": run_photo, "manga": run_manga, "script": run_script}[args.mode](args)
+    except (FileNotFoundError, ValueError) as e:
+        log(f"error: {e}")
+        print(json.dumps({"error": str(e)}))
+        sys.exit(2)
+    except RuntimeError as e:
+        log(f"error: {e}")
+        print(json.dumps({"error": (str(e).splitlines() or ['runtime error'])[0]}))
+        sys.exit(3)
+    except KeyboardInterrupt:
+        log("interrupted")
+        sys.exit(130)
+
+
+if __name__ == "__main__":
+    main()

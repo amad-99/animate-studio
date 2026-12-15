@@ -1,0 +1,15 @@
+outputs/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.mp4
+*.gif
+.DS_Store
+Thumbs.db
+frames/
+*_frames/
+*.silent.mp4
+*.tmp
+tmp/
+.claude/settings.local.json

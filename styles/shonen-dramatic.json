@@ -1,0 +1,54 @@
+{
+  "name": "shonen-dramatic",
+  "display_name": "Shonen Dramatic",
+  "description": "Punchy contrast, deep tinted shadows, rim light, halftone and heavy vignette; energetic camera with shake, rising embers, wipe and flash transitions.",
+  "grading": {
+    "contrast": 1.32,
+    "saturation": 1.35,
+    "warmth": 0.01,
+    "brightness": 1.0,
+    "gamma": 1.0,
+    "tint_rgb": [1.03, 0.98, 1.02],
+    "shadow_tint": [0.12, 0.05, 0.28],
+    "shadow_tint_strength": 0.22,
+    "highlight_tint": [1.0, 0.9, 0.75],
+    "highlight_tint_strength": 0.1,
+    "smooth": true
+  },
+  "stylization": {
+    "edge_strength": 0.9,
+    "edge_threshold": 0.14,
+    "edge_thickness": 2,
+    "edge_color": [0.05, 0.03, 0.08],
+    "posterize_levels": 5,
+    "posterize_mix": 0.5,
+    "halftone_intensity": 0.22,
+    "halftone_cell": 7,
+    "grain_amount": 0.03,
+    "rim_strength": 0.35,
+    "rim_color": [1.0, 0.85, 0.6]
+  },
+  "atmosphere": {
+    "particle_type": "embers",
+    "particle_density": 0.8,
+    "vignette_strength": 0.45,
+    "vignette_softness": 0.55,
+    "bloom_glow": 0.4,
+    "bloom_threshold": 0.75,
+    "bloom_radius": 14,
+    "light_rays": 0.0
+  },
+  "motion": {
+    "camera_speed": 1.5,
+    "zoom_range": [1.0, 1.22],
+    "transition_type": "wipe",
+    "transition_duration": 0.35,
+    "fps": 24,
+    "ease": "ease_in_out",
+    "shake": 0.004,
+    "parallax": 1.0
+  },
+  "manga": { "panel_hold": 2.0, "speed_lines": "auto", "action_threshold": 0.1, "transition": "wipe", "focus_zoom": 1.28 },
+  "palette": { "saturation": 1.2, "contrast": 1.2, "warmth": 0.0 },
+  "captions": { "font_size": 0.05, "color": [255, 255, 255], "stroke": [10, 5, 20] }
+}

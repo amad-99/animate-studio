@@ -1,0 +1,54 @@
+{
+  "name": "cel-classic",
+  "display_name": "Cel Classic",
+  "description": "Crisp high-contrast cel look: flattened tones, bold ink lines, bright clean highlights, subtle dust and grain.",
+  "grading": {
+    "contrast": 1.18,
+    "saturation": 1.3,
+    "warmth": 0.0,
+    "brightness": 1.02,
+    "gamma": 0.97,
+    "tint_rgb": [1.0, 1.0, 1.02],
+    "shadow_tint": [0.06, 0.08, 0.24],
+    "shadow_tint_strength": 0.14,
+    "highlight_tint": [1.0, 0.98, 0.93],
+    "highlight_tint_strength": 0.08,
+    "smooth": true
+  },
+  "stylization": {
+    "edge_strength": 0.75,
+    "edge_threshold": 0.16,
+    "edge_thickness": 1,
+    "edge_color": [0.08, 0.06, 0.12],
+    "posterize_levels": 6,
+    "posterize_mix": 0.55,
+    "halftone_intensity": 0.0,
+    "halftone_cell": 6,
+    "grain_amount": 0.012,
+    "rim_strength": 0.0,
+    "rim_color": [1.0, 0.95, 0.85]
+  },
+  "atmosphere": {
+    "particle_type": "dust",
+    "particle_density": 0.45,
+    "vignette_strength": 0.2,
+    "vignette_softness": 0.6,
+    "bloom_glow": 0.28,
+    "bloom_threshold": 0.82,
+    "bloom_radius": 10,
+    "light_rays": 0.0
+  },
+  "motion": {
+    "camera_speed": 1.0,
+    "zoom_range": [1.0, 1.12],
+    "transition_type": "crossfade",
+    "transition_duration": 0.6,
+    "fps": 24,
+    "ease": "ease_in_out",
+    "shake": 0.0,
+    "parallax": 0.6
+  },
+  "manga": { "panel_hold": 2.4, "speed_lines": "auto", "action_threshold": 0.16, "transition": "crossfade", "focus_zoom": 1.18 },
+  "palette": { "saturation": 1.1, "contrast": 1.08, "warmth": 0.0 },
+  "captions": { "font_size": 0.045, "color": [255, 255, 255], "stroke": [20, 16, 30] }
+}

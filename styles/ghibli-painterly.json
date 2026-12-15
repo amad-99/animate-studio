@@ -1,0 +1,54 @@
+{
+  "name": "ghibli-painterly",
+  "display_name": "Painterly Pastoral",
+  "description": "Soft warm sky and foliage tones, faint lines, soft bloom and light rays, gentle camera with drifting petals.",
+  "grading": {
+    "contrast": 1.06,
+    "saturation": 1.18,
+    "warmth": 0.02,
+    "brightness": 1.02,
+    "gamma": 0.98,
+    "tint_rgb": [1.01, 1.0, 0.97],
+    "shadow_tint": [0.16, 0.2, 0.32],
+    "shadow_tint_strength": 0.06,
+    "highlight_tint": [1.0, 0.95, 0.82],
+    "highlight_tint_strength": 0.08,
+    "smooth": true
+  },
+  "stylization": {
+    "edge_strength": 0.25,
+    "edge_threshold": 0.2,
+    "edge_thickness": 1,
+    "edge_color": [0.2, 0.16, 0.14],
+    "posterize_levels": 0,
+    "posterize_mix": 0.0,
+    "halftone_intensity": 0.0,
+    "halftone_cell": 6,
+    "grain_amount": 0.018,
+    "rim_strength": 0.0,
+    "rim_color": [1.0, 0.95, 0.85]
+  },
+  "atmosphere": {
+    "particle_type": "petals",
+    "particle_density": 0.5,
+    "vignette_strength": 0.22,
+    "vignette_softness": 0.7,
+    "bloom_glow": 0.26,
+    "bloom_threshold": 0.78,
+    "bloom_radius": 18,
+    "light_rays": 0.35
+  },
+  "motion": {
+    "camera_speed": 0.7,
+    "zoom_range": [1.0, 1.08],
+    "transition_type": "crossfade",
+    "transition_duration": 1.0,
+    "fps": 24,
+    "ease": "smoother",
+    "shake": 0.0,
+    "parallax": 0.8
+  },
+  "manga": { "panel_hold": 2.8, "speed_lines": "never", "action_threshold": 0.3, "transition": "crossfade", "focus_zoom": 1.1 },
+  "palette": { "saturation": 1.0, "contrast": 1.0, "warmth": 0.03 },
+  "captions": { "font_size": 0.042, "color": [255, 250, 240], "stroke": [60, 45, 35] }
+}

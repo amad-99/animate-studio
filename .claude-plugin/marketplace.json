@@ -1,0 +1,28 @@
+{
+  "name": "animate-studio",
+  "owner": {
+    "name": "amad-99"
+  },
+  "metadata": {
+    "description": "Anime Motion Studio: anime-styled video from photos, manga and scripts."
+  },
+  "plugins": [
+    {
+      "name": "anime-motion-studio",
+      "source": "./",
+      "description": "Turn still images, manga pages, or a written script into anime-styled MP4 videos: Ken Burns and multi-plane parallax, manga panel sequencing with speed lines, particles, glow, style grading, and voiceover/BGM mixing. Works offline with Pillow, NumPy and FFmpeg.",
+      "version": "1.0.0",
+      "license": "MIT",
+      "keywords": [
+        "anime",
+        "animation",
+        "video",
+        "manga",
+        "ken-burns",
+        "parallax",
+        "ffmpeg",
+        "storyboard"
+      ]
+    }
+  ]
+}

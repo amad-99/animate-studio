@@ -1,0 +1,55 @@
+{
+  "title": "The Last Train Home",
+  "style": "ghibli-painterly",
+  "fps": 24,
+  "resolution": [1280, 720],
+  "scenes": [
+    {
+      "description": "Dawn breaks over a quiet mountain valley, mist in the pines",
+      "setting": "mountains",
+      "time_of_day": "dawn",
+      "camera": "zoom-out",
+      "particles": "dust",
+      "duration": 5,
+      "caption": "Every summer, I came back to the valley."
+    },
+    {
+      "description": "A traveler stands in a meadow of flowers as cherry blossom petals drift past",
+      "setting": "sakura",
+      "time_of_day": "day",
+      "camera": "parallax",
+      "particles": "petals",
+      "duration": 5,
+      "caption": "The blossoms never waited for anyone."
+    },
+    {
+      "description": "Sunset over the ocean, the camera sweeps across the glittering water",
+      "setting": "ocean",
+      "time_of_day": "sunset",
+      "camera": "pan-right",
+      "duration": 5,
+      "transition": "crossfade",
+      "caption": "But this year, the sea looked different."
+    },
+    {
+      "description": "Rain over the city skyline at night, neon signs reflected on wet rooftops",
+      "setting": "city",
+      "time_of_day": "night",
+      "camera": "drift",
+      "particles": "rain",
+      "duration": 5,
+      "transition": "fade",
+      "caption": "The last train home was already gone."
+    },
+    {
+      "description": "Fireflies rise in a dark forest clearing, a figure looks up at the stars",
+      "setting": "forest",
+      "time_of_day": "night",
+      "camera": "pan-up",
+      "particles": "fireflies",
+      "duration": 6,
+      "transition": "fade",
+      "caption": "So I walked, and the forest lit the way."
+    }
+  ]
+}
