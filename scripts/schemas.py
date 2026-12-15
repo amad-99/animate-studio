@@ -134,8 +134,8 @@ class StoryboardProject(BaseModel):
     draft: bool = False
     model: str = "auto"
     bgm: str = ""
-    impact_frames: bool = True
-    auto_sfx: bool = True
+    impact_frames: bool = False
+    auto_sfx: bool = False
     panels: list[MangaPanel] = Field(default_factory=list)
     characters: list[CharacterSheet] = Field(default_factory=list)
     shots: list[ShotSpec] = Field(default_factory=list)

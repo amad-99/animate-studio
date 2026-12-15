@@ -66,7 +66,9 @@ class Config:
 
     # Video / image gateways
     fal_key: str | None = None
+    luma_api_key: str | None = None
     kling_api_key: str | None = None
+    vidu_api_key: str | None = None
     seedance_api_key: str | None = None
     anime_image_api_url: str | None = None
     anime_image_api_key: str | None = None
@@ -77,6 +79,8 @@ class Config:
     anime_fal_model: str | None = None
     anime_default_model: str = "auto"
     anime_draft_mode: bool = False
+    luma_model: str = "ray-2"
+    luma_draft_model: str = "ray-flash-2"
 
     # Colorization / inpainting (optional cloud)
     anime_colorize_api_url: str | None = None
@@ -98,17 +102,21 @@ class Config:
         fal = env("FAL_KEY") or env("ANIME_FAL_KEY")
         return cls(
             fal_key=fal,
+            luma_api_key=env("LUMA_API_KEY"),
             kling_api_key=env("KLING_API_KEY"),
+            vidu_api_key=env("VIDU_API_KEY"),
             seedance_api_key=env("SEEDANCE_API_KEY"),
             anime_image_api_url=env("ANIME_IMAGE_API_URL"),
             anime_image_api_key=env("ANIME_IMAGE_API_KEY"),
             anime_video_api_url=env("ANIME_VIDEO_API_URL"),
             anime_video_api_key=env("ANIME_VIDEO_API_KEY"),
-            anime_api_timeout=env_float("ANIME_API_TIMEOUT", 180.0),
+            anime_api_timeout=env_float("ANIME_API_TIMEOUT", 300.0),
             anime_fal_queue_url=env("ANIME_FAL_QUEUE_URL", "https://queue.fal.run") or "https://queue.fal.run",
             anime_fal_model=env("ANIME_FAL_MODEL"),
             anime_default_model=env("ANIME_DEFAULT_MODEL", "auto") or "auto",
             anime_draft_mode=env_bool("ANIME_DRAFT_MODE", False),
+            luma_model=env("LUMA_MODEL", "ray-2") or "ray-2",
+            luma_draft_model=env("LUMA_DRAFT_MODEL", "ray-flash-2") or "ray-flash-2",
             anime_colorize_api_url=env("ANIME_COLORIZE_API_URL"),
             anime_inpaint_api_url=env("ANIME_INPAINT_API_URL"),
             freesound_api_key=env("FREESOUND_API_KEY"),
@@ -120,7 +128,8 @@ class Config:
         return bool(self.fal_key)
 
     def has_any_video_key(self) -> bool:
-        return bool(self.fal_key or self.kling_api_key or self.seedance_api_key or self.anime_video_api_url)
+        return bool(self.fal_key or self.luma_api_key or self.kling_api_key or self.vidu_api_key
+                    or self.seedance_api_key or self.anime_video_api_url)
 
     def ensure_dirs(self) -> None:
         self.cache_dir.mkdir(parents=True, exist_ok=True)

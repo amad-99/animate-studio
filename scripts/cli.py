@@ -230,31 +230,58 @@ def run_manga(args):
 
 
 # ----------------------------------------------------------------------------- mode (d): sakuga
+def print_mode_banner(cfg=None):
+    """Clear cloud vs offline banner at startup."""
+    from scripts.config import get_config
+    cfg = cfg or get_config()
+    if cfg.has_any_video_key() or getattr(cfg, "luma_api_key", None) or getattr(cfg, "vidu_api_key", None):
+        keys = []
+        if cfg.fal_key:
+            keys.append("fal.ai")
+        if getattr(cfg, "luma_api_key", None):
+            keys.append("Luma")
+        if cfg.kling_api_key:
+            keys.append("Kling")
+        if getattr(cfg, "vidu_api_key", None):
+            keys.append("Vidu")
+        log(f"[cloud] Video APIs active: {', '.join(keys) or 'custom'}. Heavy 2D animation runs remotely (no local GPU).")
+    else:
+        log("[offline] Painterly mode — no cloud video key set. Soft multi-plane camera + atmospheric lighting.")
+        log("         Add LUMA_API_KEY or FAL_KEY to .env for studio-grade AI animation (see .env.example).")
+
+
 def run_sakuga(args):
-    """Full sakuga fight pipeline (offline-capable)."""
+    """Clean studio pipeline (offline painterly by default; cloud when keys exist)."""
     from scripts.config import get_config
     from scripts.sakuga_pipeline import build_project, render_project
 
-    get_config().ensure_dirs()
-    style = args.style or "sakuga-jjk"
+    cfg = get_config()
+    cfg.ensure_dirs()
+    print_mode_banner(cfg)
+    style = args.style or "studio-ghibli"
     rtl = not args.ltr
-    intensity = args.intensity or "shonen"
+    intensity = args.intensity or "mild"
     model = args.model or ("wan" if args.draft else "auto")
-    if args.animate == "off" or model == "offline":
-        model = "offline"
+    if args.animate == "off" or model == "offline" or not cfg.has_any_video_key():
+        if not cfg.has_any_video_key() and not getattr(cfg, "luma_api_key", None):
+            model = "offline"
+    # Impact frames / synth SFX are opt-in
+    want_impact = bool(getattr(args, "impact_frames", False)) and not getattr(args, "no_impact_frames", False)
+    want_sfx = bool(getattr(args, "auto_sfx", False)) and not args.no_sfx
     project = build_project(
         args.input, style=style, aspect=args.aspect, rtl=rtl, intensity=intensity,
         erase_bubbles=not args.keep_bubbles, colorize=args.color_mode == "anime" or args.colorize,
-        char_refs=args.char_ref, draft=bool(args.draft), model=model, beats=args.beats,
+        char_refs=args.char_ref, draft=bool(args.draft), model=model, beats=args.beats or 3,
     )
+    project.impact_frames = want_impact
     out = output_path(args)
     args.output = str(out)
     summary = render_project(
         project, out, seed=args.seed, workers=args.anim_workers,
-        impact_frames=args.impact_frames and not args.no_impact_frames,
-        auto_sfx=args.auto_sfx and not args.no_sfx, bgm=args.bgm, motion_ref=args.motion_ref,
-        preview=args.preview, max_cost=args.max_cost, no_sfx=args.no_sfx,
-        sfx_volume=args.sfx_volume, fx_intensity=args.fx_intensity,
+        impact_frames=want_impact, auto_sfx=want_sfx, bgm=args.bgm, motion_ref=args.motion_ref,
+        preview=args.preview, max_cost=args.max_cost, no_sfx=not want_sfx,
+        sfx_volume=args.sfx_volume, fx_intensity=min(args.fx_intensity, 0.5),
+        aggressive_fx=want_impact,
     )
     summary["mode"] = "sakuga"
     print(json.dumps(summary))
@@ -472,9 +499,11 @@ def build_parser():
     k.add_argument("--char-ref", action="append", default=None, help="character reference image (repeatable)")
     k.add_argument("--intensity", choices=["mild", "shonen", "seinen"], default=None,
                    help="VFX / gore / debris intensity")
-    k.add_argument("--impact-frames", action="store_true", default=True, help="enable sakuga impact frames")
-    k.add_argument("--no-impact-frames", action="store_true", help="disable impact silhouettes / hit-stop")
-    k.add_argument("--auto-sfx", action="store_true", default=True, help="map impacts to SFX automatically")
+    k.add_argument("--impact-frames", action="store_true", default=False,
+                   help="opt-in ink impact flashes (off by default — avoids strobe artifacts)")
+    k.add_argument("--no-impact-frames", action="store_true", help="force-disable impact frames")
+    k.add_argument("--auto-sfx", action="store_true", default=False,
+                   help="opt-in SFX mapping (prefer --bgm or Freesound assets; synth off by default)")
     k.add_argument("--colorize", action="store_true", help="force offline/cloud manga colorization")
     k.add_argument("--keep-bubbles", action="store_true", help="do not inpaint speech bubbles")
     k.add_argument("--beats", type=int, default=None, help="shots per action panel (3–5)")
@@ -497,7 +526,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         from scripts.config import get_config
-        get_config()  # load .env early
+        cfg = get_config()  # load .env early
+        if args.mode and args.mode != "sakuga" and not args.self_test and not args.list_styles:
+            print_mode_banner(cfg)
         if args.self_test:
             from scripts.self_test import run
             sys.exit(run(keep=args.keep, quick=args.quick))

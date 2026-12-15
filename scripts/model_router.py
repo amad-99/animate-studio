@@ -9,6 +9,13 @@ ALIAS = {
     "wan": "wan3",
     "kling": "kling4",
     "seedance": "seedance25",
+    "luma": "luma",
+    "ray": "luma",
+    "ray-2": "luma",
+    "ray-3": "luma",
+    "luma-draft": "luma-draft",
+    "ray-flash": "luma-draft",
+    "vidu": "vidu",
     "h3max": "h3max",
     "h3max-draft": "h3max-draft",
     "flux3max": "flux3max",
@@ -49,12 +56,28 @@ def _auto(shot: ShotSpec | dict, draft: bool, cfg) -> str:
     has_motion_ref = bool(shot.motion_ref if isinstance(shot, ShotSpec) else shot.get("motion_ref"))
     char_refs = shot.char_refs if isinstance(shot, ShotSpec) else shot.get("char_refs") or []
     if draft:
+        if cfg.luma_api_key:
+            return "luma-draft"
         return "wan3" if cfg.has_fal() else "h3max-draft"
     if has_motion_ref or role in ("dash", "impact", "clash", "follow_through", "windup"):
-        return "kling4" if cfg.has_fal() or cfg.kling_api_key else "h3max"
+        if cfg.has_fal() or cfg.kling_api_key:
+            return "kling4"
+        if cfg.luma_api_key:
+            return "luma"
     if role in ("dialogue", "hold") or len(char_refs) >= 2:
-        return "seedance25" if cfg.has_fal() or cfg.seedance_api_key else "h3max"
-    return "h3max" if cfg.has_fal() else "offline"
+        if cfg.has_fal() or cfg.seedance_api_key:
+            return "seedance25"
+        if cfg.vidu_api_key:
+            return "vidu"
+        if cfg.luma_api_key:
+            return "luma"
+    if cfg.luma_api_key:
+        return "luma"
+    if cfg.has_fal():
+        return "h3max"
+    if cfg.vidu_api_key:
+        return "vidu"
+    return "offline"
 
 
 def estimate_cost(shots: list, draft: bool = False, override: str | None = None) -> float:

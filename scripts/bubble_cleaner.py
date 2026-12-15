@@ -80,6 +80,15 @@ def detect_bubbles(img: Image.Image, min_area_frac: float = 0.008, brightness: i
         fill = roi.mean() / 255.0
         if fill < 0.4:
             continue
+        # Text-density filter: real bubbles have ink strokes inside; reject empty white eyes /
+        # clothing highlights (bright but low edge density)
+        gray_roi = gray[y:y + bh, x:x + bw]
+        edges = cv2.Canny(gray_roi, 40, 120)
+        edge_density = float((edges > 0).mean()) if edges.size else 0.0
+        if edge_density < 0.02 and fill > 0.85:
+            continue  # blank highlight / eye white
+        if edge_density < 0.01:
+            continue
         mask_arr = (labels == i).astype(np.uint8) * 255
         # Dilate slightly so ink edges are covered for inpaint
         mask_arr = cv2.dilate(mask_arr, np.ones((3, 3), np.uint8), iterations=2)
@@ -88,7 +97,7 @@ def detect_bubbles(img: Image.Image, min_area_frac: float = 0.008, brightness: i
         aspect = bw / max(bh, 1)
         kind = "sfx" if aspect < 0.45 or aspect > 2.8 else "bubble"
         results.append({"box": [int(x), int(y), int(x + bw), int(y + bh)], "mask": mask,
-                        "area": int(area), "kind": kind})
+                        "area": int(area), "kind": kind, "edge_density": round(edge_density, 3)})
     return results
 
 

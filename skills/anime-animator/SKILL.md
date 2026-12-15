@@ -1,13 +1,18 @@
 ---
 name: anime-animator
-description: Sakuga-grade anime from manga fight panels, photos, or scripts. Fight mode expands panels into Anticipation→Impact→Aftermath shots with impact frames, hit-stop, debris VFX and synced SFX; optional Wan/Kling/Seedance via fal.ai with full offline fallback. Use for sakuga, JJK/One Piece-style action, manga animation, AMVs, or multi-scene anime clips.
+description: Studio-grade 2D anime director. Claude Code delegates heavy animation to Luma Ray / fal.ai / Kling / Vidu (zero local GPU). Offline fallback is clean painterly Ghibli/TOHO multi-plane motion—never strobe flashes or harsh synth by default.
 ---
 
 # Anime Animator
 
-Everything runs through one CLI, `${CLAUDE_PLUGIN_ROOT}/scripts/cli.py` (Python 3 with Pillow, NumPy,
-OpenCV, and FFmpeg for MP4). Cloud video needs `FAL_KEY` (or provider keys). Without keys the full
-offline path still runs: panel extract, colorize tint, choreography, impact frames, VFX, synth SFX.
+CLI: `${CLAUDE_PLUGIN_ROOT}/scripts/cli.py`. You are the Director — plan shots, pick style/model, confirm
+cost, then render. Cloud keys optional (`LUMA_API_KEY`, `FAL_KEY`). Offline painterly is valid and preferred
+for calm scenes. Defaults: `studio-ghibli`, impact frames OFF, synth SFX OFF.
+
+## Studio workflow
+
+1. Script & Character Bible → 2. Storyboard/plan → 3. `--draft` preview → 4. Final render.
+Only pass `--impact-frames` / `--auto-sfx` when the user asks for shonen flashes or sound design.
 
 ## 0. Before the first render
 

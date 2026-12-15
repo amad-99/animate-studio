@@ -24,7 +24,7 @@
     "posterize_mix": 0.48,
     "halftone_intensity": 0.18,
     "halftone_cell": 7,
-    "grain_amount": 0.035,
+    "grain_amount": 0.018,
     "rim_strength": 0.42,
     "rim_color": [1.0, 0.55, 0.35]
   },
@@ -57,9 +57,9 @@
   },
   "sakuga": {
     "intensity": "shonen",
-    "impact_frames": true,
-    "hit_stop_frames": 5,
-    "chromatic_burst": true,
+    "impact_frames": false,
+    "hit_stop_frames": 0,
+    "chromatic_burst": false,
     "smear_strength": 1.0,
     "debris": true,
     "electric_aura": false,

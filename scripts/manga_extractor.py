@@ -101,15 +101,23 @@ def sort_reading_order(boxes, rtl: bool = True, row_tol: float = 0.08):
     return ordered
 
 
+def _saliency_focus(panel: Image.Image) -> tuple[float, float]:
+    """Edge/saliency-guided focus — bias upward so heads/faces stay in frame."""
+    from scripts.manga_sequencer import analyze_panel
+    focus, _ = analyze_panel(panel)
+    # Prefer upper third slightly (faces sit high in manga panels)
+    fy = min(focus[1], 0.42)
+    return focus[0], fy
+
+
 def normalize_aspect(panel: Image.Image, aspect: str = "16:9", mode: str = "smart",
                      focus=(0.5, 0.45), out_size=None) -> Image.Image:
-    """Pad or smart-crop to a target anime aspect without stretching characters."""
+    """Pad or smart-crop to a target anime aspect without cutting off heads."""
     ratio = ASPECTS.get(aspect, 16 / 9)
     pw, ph = panel.size
     if out_size:
         tw, th = out_size
     else:
-        # Keep long side roughly panel long side
         if ratio >= 1:
             tw = max(pw, int(ph * ratio))
             th = int(tw / ratio)
@@ -121,24 +129,26 @@ def normalize_aspect(panel: Image.Image, aspect: str = "16:9", mode: str = "smar
     panel_r = pw / ph
 
     img = panel.convert("RGB")
-    if mode == "pad" or abs(panel_r - target_r) < 0.08:
-        # Fit inside + paper-colored pad
-        fitted = ImageOps.contain(img, (tw, th), Image.LANCZOS)
-        canvas = Image.new("RGB", (tw, th), (243, 240, 232))
-        canvas.paste(fitted, ((tw - fitted.width) // 2, (th - fitted.height) // 2))
-        return canvas
+    # Default to pad when crop would be aggressive — preserves heads/bleed
+    if mode == "pad" or abs(panel_r - target_r) < 0.12 or mode == "smart":
+        if abs(panel_r - target_r) < 0.12 or mode == "pad" or panel_r < target_r * 1.35:
+            fitted = ImageOps.contain(img, (tw, th), Image.LANCZOS)
+            canvas = Image.new("RGB", (tw, th), (243, 240, 232))
+            canvas.paste(fitted, ((tw - fitted.width) // 2, (th - fitted.height) // 2))
+            # Soft bleed margin
+            return canvas
 
-    # smart crop toward focus
+    fx, fy = _saliency_focus(panel) if focus == (0.5, 0.45) else focus
     if panel_r > target_r:
-        # too wide: crop width
         new_w = int(ph * target_r)
-        cx = int(focus[0] * pw)
+        cx = int(fx * pw)
         x0 = min(max(cx - new_w // 2, 0), pw - new_w)
         crop = img.crop((x0, 0, x0 + new_w, ph))
     else:
         new_h = int(pw / target_r)
-        cy = int(focus[1] * ph)
-        y0 = min(max(cy - new_h // 2, 0), ph - new_h)
+        cy = int(fy * ph)
+        # Keep top of panel when possible (heads)
+        y0 = min(max(cy - int(new_h * 0.4), 0), ph - new_h)
         crop = img.crop((0, y0, pw, y0 + new_h))
     return crop.resize((tw, th), Image.LANCZOS)
 

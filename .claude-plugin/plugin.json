@@ -1,7 +1,7 @@
 {
   "name": "anime-motion-studio",
-  "version": "2.0.0",
-  "description": "Sakuga-grade anime pipeline: manga fight choreography, impact frames, hit-stop, debris VFX, multi-model AI video (Wan/Kling/Seedance via fal) with full offline fallback, synthesized + Freesound SFX, and synced sound design.",
+  "version": "2.1.0",
+  "description": "Studio-grade 2D anime director: Claude Code delegates to Luma/fal/Kling/Vidu (zero local GPU). Clean offline painterly fallback (Ghibli/TOHO skies). No strobe VFX or harsh synth by default.",
   "author": {
     "name": "amad-99"
   },

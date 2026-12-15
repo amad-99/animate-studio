@@ -102,8 +102,27 @@ def to_array(img: Image.Image) -> np.ndarray:
     return np.asarray(img.convert("RGB"), dtype=np.float32) / 255.0
 
 
-def to_image(arr: np.ndarray, mode: str = "RGB") -> Image.Image:
-    return Image.fromarray((np.clip(arr, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8), mode)
+def ordered_dither(arr: np.ndarray) -> np.ndarray:
+    """Bayer 4×4 ordered dither before 8-bit quantize — kills banding without heavy grain."""
+    bayer = (np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]],
+                      dtype=np.float32) + 0.5) / 16.0 - 0.5
+    h, w = arr.shape[:2]
+    tile = np.tile(bayer, (h // 4 + 1, w // 4 + 1))[:h, :w]
+    return np.clip(arr + tile[..., None] / 255.0 * 1.2, 0.0, 1.0)
+
+
+def to_image(arr: np.ndarray, mode: str = "RGB", dither: bool = True) -> Image.Image:
+    a = np.clip(arr.astype(np.float32), 0.0, 1.0)
+    if dither:
+        a = ordered_dither(a)
+    return Image.fromarray((a * 255.0 + 0.5).astype(np.uint8), mode)
+
+
+def filmic_tonemap(a: np.ndarray, shoulder: float = 0.85) -> np.ndarray:
+    """ACES-inspired soft shoulder — prevents blown bloom/glow whites."""
+    a = np.clip(a, 0.0, None)
+    # Simple Reinhard-ish with shoulder control
+    return a * (1.0 + a / (shoulder * shoulder)) / (1.0 + a)
 
 
 def luminance(a: np.ndarray) -> np.ndarray:
@@ -242,13 +261,23 @@ class StyleEngine:
             k = (edges * edge_amt)[..., None]
             a = a * (1 - k) + np.array(sz["edge_color"], np.float32) * k
 
-        # bloom (screen blend of blurred highlights)
+        # Selective warm halation / bloom on high-luminance edges
         bloom = float(at.get("bloom_glow", 0))
         if bloom > 0:
             a = np.clip(a, 0, 1)
-            bright = a * smoothstep(float(at["bloom_threshold"]), 1.0, luminance(a))[..., None]
+            lum = luminance(a)
+            bright = a * smoothstep(float(at["bloom_threshold"]), 1.0, lum)[..., None]
             glow = blur_array(bright, float(at["bloom_radius"]) * a.shape[1] / 1280.0 + 2) * bloom
+            # Warm red-orange halation bias
+            warm = np.array([1.05, 0.92, 0.78], np.float32)
+            glow = glow * warm
             a = 1.0 - (1.0 - a) * (1.0 - np.clip(glow, 0, 1))
+            a = filmic_tonemap(a)
+
+        # Preserve ink lines after blur/bloom
+        if edges is not None and edge_amt > 0:
+            k = (edges * edge_amt * 0.85)[..., None]
+            a = a * (1 - k) + np.array(sz["edge_color"], np.float32) * k
 
         out = to_image(a)
         if alpha is not None:
@@ -287,7 +316,8 @@ class StyleEngine:
         return np.roll(np.roll(n, dy, axis=0), dx, axis=1) * (1.0 if frame_index % 2 else -1.0)
 
     def finish(self, frame: Image.Image, frame_index: int = 0) -> Image.Image:
-        grain = float(self.style["stylization"].get("grain_amount", 0))
+        # Soft monochromatic organic grain (overlay blend); defaults stay low
+        grain = min(float(self.style["stylization"].get("grain_amount", 0)), 0.045)
         vig = self._vignette(frame.height, frame.width)
         if vig is None and grain <= 0:
             return frame
@@ -297,7 +327,8 @@ class StyleEngine:
             a = a * vig[..., None]
         if grain > 0:
             n = self._grain(h, w, frame_index)
-            lum = luminance(a)
-            weight = 0.6 + 1.6 * lum * (1 - lum)          # grain sits mostly in the midtones
-            a = a + (n * grain * weight)[..., None]
+            # Overlay blend of mono grain (softer than additive)
+            g = 0.5 + n * grain * 0.55
+            g = np.clip(g, 0.0, 1.0)[..., None]
+            a = np.where(a < 0.5, 2 * a * g, 1 - 2 * (1 - a) * (1 - g))
         return to_image(a)

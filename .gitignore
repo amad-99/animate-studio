@@ -1,5 +1,6 @@
 outputs/
 work/
+projects/
 .cache/
 .env
 __pycache__/

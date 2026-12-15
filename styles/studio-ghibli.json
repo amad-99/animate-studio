@@ -1,0 +1,55 @@
+{
+  "name": "studio-ghibli",
+  "display_name": "Studio Ghibli",
+  "description": "Soft watercolor skies, warm emerald greens, gentle sunlight halation, subtle paper texture, slow peaceful pans, drifting breeze.",
+  "grading": {
+    "contrast": 1.08,
+    "saturation": 1.12,
+    "warmth": 0.06,
+    "brightness": 1.02,
+    "gamma": 1.02,
+    "tint_rgb": [1.02, 1.01, 0.98],
+    "shadow_tint": [0.15, 0.22, 0.18],
+    "shadow_tint_strength": 0.12,
+    "highlight_tint": [1.0, 0.95, 0.85],
+    "highlight_tint_strength": 0.12,
+    "smooth": true
+  },
+  "stylization": {
+    "edge_strength": 0.35,
+    "edge_threshold": 0.2,
+    "edge_thickness": 1,
+    "edge_color": [0.12, 0.1, 0.08],
+    "posterize_levels": 0,
+    "posterize_mix": 0.0,
+    "halftone_intensity": 0.0,
+    "halftone_cell": 6,
+    "grain_amount": 0.018,
+    "rim_strength": 0.18,
+    "rim_color": [1.0, 0.95, 0.8]
+  },
+  "atmosphere": {
+    "particle_type": "petals",
+    "particle_density": 0.45,
+    "vignette_strength": 0.18,
+    "vignette_softness": 0.7,
+    "bloom_glow": 0.28,
+    "bloom_threshold": 0.78,
+    "bloom_radius": 16,
+    "light_rays": 0.35
+  },
+  "motion": {
+    "camera_speed": 0.7,
+    "zoom_range": [1.0, 1.08],
+    "transition_type": "crossfade",
+    "transition_duration": 0.8,
+    "fps": 24,
+    "ease": "ease_in_out",
+    "shake": 0.0,
+    "parallax": 0.85
+  },
+  "manga": { "panel_hold": 3.2, "speed_lines": "never", "action_threshold": 0.2, "transition": "crossfade", "focus_zoom": 1.1 },
+  "sakuga": { "intensity": "mild", "impact_frames": false, "hit_stop_frames": 0, "chromatic_burst": false, "smear_strength": 0.0, "debris": false, "electric_aura": false, "letterbox_on_climax": false },
+  "palette": { "saturation": 1.1, "contrast": 1.05, "warmth": 0.08 },
+  "captions": { "font_size": 0.042, "color": [255, 252, 245], "stroke": [40, 35, 25] }
+}

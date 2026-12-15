@@ -473,7 +473,11 @@ def _grass(lay, ground_fn, col, hi_col, H, W, rng, flowers=None):
 
 
 def paint_scene(shot: Shot, size, style: dict | None = None, overscan: float = 1.22):
-    """Paint a shot as layers. Returns (layers [(RGBA, depth)], meta {sun, horizon})."""
+    """Paint a shot as layers. Returns (layers [(RGBA, depth)], meta {sun, horizon}).
+
+    Uses the studio painterly renderer (Ghibli/TOHO skies, meadows, god-rays) as the
+    primary offline path — never raw geometric placeholder blobs.
+    """
     w, h = size
     W, H = int(w * overscan), int(h * overscan)
     S = (W, H)
@@ -483,6 +487,27 @@ def paint_scene(shot: Shot, size, style: dict | None = None, overscan: float = 1
     tod, setting = shot.time_of_day, shot.setting
     night = tod == "night"
     layers = []
+
+    # --- Painterly plate (primary offline look) ---
+    try:
+        from scripts.painterly import render_landscape, cel_silhouette
+        tod_map = {"dawn": "dawn", "day": "day", "sunset": "golden-hour", "night": "night"}
+        plate = render_landscape(S, time_of_day=tod_map.get(tod, "day"), setting=setting or "field",
+                                 t=0.0, seed=shot.seed, figure=False)
+        layers.append((plate.convert("RGBA"), 0.15))
+        # Soft near mist strip for parallax
+        mist = Image.new("RGBA", S, (0, 0, 0, 0))
+        md = ImageDraw.Draw(mist)
+        mist_col = (*pal.get("bottom", (200, 210, 220))[:3], 50)
+        md.rectangle([0, int(H * 0.72), W, H], fill=mist_col)
+        mist = mist.filter(ImageFilter.GaussianBlur(max(6, W // 60)))
+        layers.append((mist, 0.55))
+        if shot.figure:
+            layers.append((cel_silhouette(S, seed=shot.seed), 0.85))
+        sun = (0.78, 0.12) if tod in ("sunset", "dawn") else (0.2, 0.08)
+        return layers, {"sun": sun, "horizon": 0.58}
+    except Exception:
+        pass  # fall through to classic layered painter
 
     sky, sun, horizon = _sky(S, pal, tod, rng)
     layers.append((sky.convert("RGBA"), 0.0))

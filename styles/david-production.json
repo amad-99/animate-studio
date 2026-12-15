@@ -1,0 +1,55 @@
+{
+  "name": "david-production",
+  "display_name": "David Production",
+  "description": "JoJo / Fire Force energy — bold complementary shifts, heavy ink outlines, dramatic rim light, stylized katakana SFX when requested. Impact frames remain opt-in.",
+  "grading": {
+    "contrast": 1.28,
+    "saturation": 1.3,
+    "warmth": 0.02,
+    "brightness": 0.98,
+    "gamma": 0.96,
+    "tint_rgb": [1.02, 0.98, 1.04],
+    "shadow_tint": [0.18, 0.05, 0.22],
+    "shadow_tint_strength": 0.2,
+    "highlight_tint": [1.0, 0.95, 0.75],
+    "highlight_tint_strength": 0.12,
+    "smooth": false
+  },
+  "stylization": {
+    "edge_strength": 0.95,
+    "edge_threshold": 0.12,
+    "edge_thickness": 2,
+    "edge_color": [0.04, 0.02, 0.06],
+    "posterize_levels": 5,
+    "posterize_mix": 0.35,
+    "halftone_intensity": 0.08,
+    "halftone_cell": 7,
+    "grain_amount": 0.02,
+    "rim_strength": 0.5,
+    "rim_color": [1.0, 0.9, 0.55]
+  },
+  "atmosphere": {
+    "particle_type": "embers",
+    "particle_density": 0.4,
+    "vignette_strength": 0.35,
+    "vignette_softness": 0.55,
+    "bloom_glow": 0.32,
+    "bloom_threshold": 0.72,
+    "bloom_radius": 12,
+    "light_rays": 0.0
+  },
+  "motion": {
+    "camera_speed": 1.2,
+    "zoom_range": [1.0, 1.18],
+    "transition_type": "wipe",
+    "transition_duration": 0.3,
+    "fps": 24,
+    "ease": "ease_out",
+    "shake": 0.001,
+    "parallax": 0.9
+  },
+  "manga": { "panel_hold": 2.2, "speed_lines": "auto", "action_threshold": 0.1, "transition": "wipe", "focus_zoom": 1.22 },
+  "sakuga": { "intensity": "shonen", "impact_frames": false, "hit_stop_frames": 3, "chromatic_burst": false, "smear_strength": 0.4, "debris": false, "katakana_sfx": true, "letterbox_on_climax": false },
+  "palette": { "saturation": 1.25, "contrast": 1.25, "warmth": 0.02 },
+  "captions": { "font_size": 0.05, "color": [255, 255, 255], "stroke": [20, 5, 40] }
+}

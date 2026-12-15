@@ -105,14 +105,14 @@ def _size_for_aspect(aspect: str, preview: bool = False):
 
 
 def render_project(project: StoryboardProject, out_path, seed: int = 7, workers: int = 4,
-                   impact_frames: bool = True, auto_sfx: bool = True, bgm: str | None = None,
+                   impact_frames: bool = False, auto_sfx: bool = False, bgm: str | None = None,
                    motion_ref: str | None = None, preview: bool = False, max_cost: float | None = 10.0,
-                   no_sfx: bool = False, sfx_volume: float = 1.0, fx_intensity: float = 1.0) -> dict:
+                   no_sfx: bool = True, sfx_volume: float = 1.0, fx_intensity: float = 0.25,
+                   aggressive_fx: bool = False) -> dict:
+    """Clean studio path: soft Ken Burns + gentle camera. Impact/debris/synth SFX are opt-in."""
     from scripts.api_hooks import render_shots_parallel
     from scripts.ken_burns import KenBurns, prepare_source
-    from scripts.manga_fx import ImpactFX
     from scripts.model_router import estimate_cost, pick_model
-    from scripts.sfx import render_for_timeline
 
     style = load_style(project.style)
     engine = StyleEngine(style, seed)
@@ -129,8 +129,7 @@ def render_project(project: StoryboardProject, out_path, seed: int = 7, workers:
 
     cost = estimate_cost(project.shots, draft=project.draft, override=project.model)
     if max_cost is not None and cost > max_cost and project.model != "offline":
-        log(f"  estimated ${cost:.2f} > max_cost ${max_cost:.2f}; forcing offline for uncached shots")
-        # Still try cache/cloud below but router will offline without keys
+        log(f"  estimated ${cost:.2f} > max_cost ${max_cost:.2f}; uncached shots use offline painterly path")
 
     videos = {}
     if project.model != "offline":
@@ -138,13 +137,12 @@ def render_project(project: StoryboardProject, out_path, seed: int = 7, workers:
             project.shots, raw_dir, size, workers=workers, draft=project.draft,
             model_override=project.model)
 
-    # Conform fps + optional on-twos
     for s in project.shots:
         vid = videos.get(s.id)
         if vid and Path(vid).is_file():
             conf = raw_dir / f"{s.id}_24.mp4"
             try:
-                conform_fps(vid, conf, fps=fps, on_twos=s.on_twos)
+                conform_fps(vid, conf, fps=fps, on_twos=bool(s.on_twos and aggressive_fx))
                 videos[s.id] = conf
                 s.raw_clip = str(conf)
             except Exception as e:  # noqa: BLE001
@@ -155,8 +153,10 @@ def render_project(project: StoryboardProject, out_path, seed: int = 7, workers:
     native_parts = []
     for n, s in enumerate(project.shots):
         dur = float(s.duration)
-        events = s.impacts or []
-        cues = [{"type": c.type, "at": c.at, "gain": c.gain} for c in (s.sfx or [])]
+        events = s.impacts or [] if (impact_frames and project.impact_frames) else []
+        cues = []
+        if auto_sfx and not no_sfx:
+            cues = [{"type": c.type, "at": c.at, "gain": c.gain} for c in (s.sfx or [])]
         render = None
         vid = videos.get(s.id)
         if vid and Path(vid).is_file():
@@ -164,7 +164,7 @@ def render_project(project: StoryboardProject, out_path, seed: int = 7, workers:
                 vc = VideoFileClip(vid, size, fps, max_seconds=dur + 1.0)
                 dur = min(dur, vc.duration)
                 render = vc.render
-                if s.native_audio or "seedance" in (pick_model(s, project.draft, project.model)):
+                if "seedance" in (pick_model(s, project.draft, project.model)):
                     wav = work / f"{s.id}_native.wav"
                     if extract_native_audio(vid, wav):
                         native_parts.append(str(wav))
@@ -175,36 +175,35 @@ def render_project(project: StoryboardProject, out_path, seed: int = 7, workers:
             src_path = s.start_frame or (project.panels[0].image if project.panels else None)
             if not src_path or not Path(src_path).is_file():
                 continue
-            img = engine.grade(prepare_source(Image.open(src_path).convert("RGB"), size, 1.2))
-            motion = "zoom-in" if s.role in ("impact", "anticipation") else "static"
+            img = engine.grade(prepare_source(Image.open(src_path).convert("RGB"), size, 1.12))
+            # Soft multi-plane-friendly motions only
+            motion = "zoom-in" if s.role in ("anticipation", "hold", "aftermath") else "drift"
             if s.role == "dash":
                 motion = "pan-right"
-            kb = KenBurns(img, size, dur, motion, style, seed + n)
+            kb = KenBurns(img, size, dur, motion, style, seed + n, parallax=0.7)
             render = kb.render
 
-        # Layer: impact frames → hit-stop → camera VFX → sakuga particles → grade
+        # Soft cinema camera always; impact ink / debris only when explicitly enabled
         if impact_frames and project.impact_frames:
             render = SakugaImpactFX(render, size, events, fps=fps, seed=seed + n,
-                                    intensity=fx_intensity).render
-            # Also keep legacy ImpactFX for synth cue sync on offline
-            render = ImpactFX(render, size, cues, seed=seed + n, boil=0.6 if not vid else 0.0,
-                              intensity=fx_intensity).render
+                                    intensity=min(fx_intensity, 0.8), enabled=True).render
         render = VFXCamera(render, size, events, role=s.role, intensity=fx_intensity,
-                           letterbox_on_climax=bool(sakuga.get("letterbox_on_climax", True)),
-                           seed=seed + n).render
-        render = SakugaFX(render, size, events, intensity=project.intensity, seed=seed + n,
-                          electric=bool(sakuga.get("electric_aura")),
-                          splatter=bool(sakuga.get("ink_splatter")),
-                          focus=(0.5, 0.45)).render
+                           letterbox_on_climax=False, seed=seed + n,
+                           chromatic=aggressive_fx, smear=aggressive_fx).render
+        if aggressive_fx:
+            render = SakugaFX(render, size, events, intensity="mild", seed=seed + n,
+                              electric=False, splatter=False, focus=(0.5, 0.45)).render
+
+        grain = min(float(style["stylization"].get("grain_amount", 0.015)), 0.03)
+        bloom = min(float(style["atmosphere"].get("bloom_glow", 0.25)), 0.4)
 
         def graded(t, _r=render, _n=n):
-            return anime_grade(_r(t), bloom=float(style["atmosphere"].get("bloom_glow", 0.35)),
-                               grain=float(style["stylization"].get("grain_amount", 0.03)),
-                               seed=seed, frame_index=int(t * fps) + _n * 1000)
+            return anime_grade(_r(t), bloom=bloom, grain=grain, seed=seed,
+                               frame_index=int(t * fps) + _n * 1000)
 
-        clips.append(Clip(dur, graded, s.transition, float(s.transition_duration),
-                          name=s.id, sfx=cues if auto_sfx and not no_sfx else [],
-                          ambience=[]))
+        tr = s.transition if s.transition in ("cut", "crossfade", "fade") else "crossfade"
+        clips.append(Clip(dur, graded, tr, max(float(s.transition_duration), 0.35) if tr != "cut" else 0.0,
+                          name=s.id, sfx=cues, ambience=[]))
 
     if not clips:
         raise RuntimeError("No shots could be rendered")
@@ -213,7 +212,9 @@ def render_project(project: StoryboardProject, out_path, seed: int = 7, workers:
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     sfx_wav = None
-    if auto_sfx and not no_sfx and find_ffmpeg():
+    # Prefer real library/Freesound files; synth only if auto_sfx and no beds — skipped by default
+    if auto_sfx and not no_sfx and find_ffmpeg() and any(c.sfx for c in clips):
+        from scripts.sfx import render_for_timeline
         sfx_wav = render_for_timeline(tl, out_path.with_name(out_path.stem + ".sfx.wav"), seed)
 
     native = native_parts[0] if len(native_parts) == 1 else None
@@ -240,4 +241,5 @@ def render_project(project: StoryboardProject, out_path, seed: int = 7, workers:
         "style": project.style,
         "model": project.model,
         "estimated_cost_usd": cost,
+        "impact_frames": bool(impact_frames and project.impact_frames),
     }

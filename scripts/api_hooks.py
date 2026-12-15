@@ -311,20 +311,148 @@ class SeedanceProvider(FalQueueProvider):
         super().__init__("seedance25")
 
 
+class LumaProvider(VideoProvider):
+    """Luma Dream Machine — Ray 3.2 / ray-flash-2 draft. Zero local GPU."""
+
+    name = "luma"
+    API = "https://api.lumalabs.ai/dream-machine/v1/generations"
+
+    def __init__(self, draft: bool = False):
+        cfg = get_config()
+        self.draft = draft
+        self.model = cfg.luma_draft_model if draft else cfg.luma_model
+        self.cache = AssetCache("luma")
+
+    def available(self) -> bool:
+        return bool(get_config().luma_api_key)
+
+    def _headers(self):
+        return {"Authorization": f"Bearer {get_config().luma_api_key}",
+                "Content-Type": "application/json", "Accept": "application/json"}
+
+    def _upload_data_uri(self, image: Image.Image) -> str:
+        buf = io.BytesIO()
+        image.convert("RGB").save(buf, "JPEG", quality=92)
+        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+    def render(self, image, prompt, duration, size, seed=0, end_image=None, motion_ref=None,
+               keyframes: dict | None = None):
+        """keyframes may include frame0..frame15 data-URIs for multi-keyframe direction."""
+        cfg = get_config()
+        key = self.cache.key(self.model, prompt, duration, seed, size[0], "luma")
+        hit = self.cache.get(key, ".mp4")
+        if hit:
+            return hit
+        payload = {
+            "prompt": prompt + ", 2D anime, cel shaded, clean lineart, studio quality",
+            "model": self.model,
+            "aspect_ratio": "16:9" if size[0] >= size[1] else "9:16",
+        }
+        # Image-to-video / multi-keyframe
+        kf = dict(keyframes or {})
+        if image is not None and "frame0" not in kf:
+            kf["frame0"] = self._upload_data_uri(image)
+        if end_image is not None and "frame1" not in kf:
+            kf["frame1"] = self._upload_data_uri(end_image)
+        if kf:
+            payload["keyframes"] = kf
+        req = urllib.request.Request(self.API, data=json.dumps(payload).encode(), method="POST",
+                                     headers=self._headers())
+        with urllib.request.urlopen(req, timeout=60) as r:
+            meta = json.loads(r.read().decode())
+        job_id = meta.get("id")
+        if not job_id:
+            raise ValueError(f"Luma submit missing id: {meta}")
+        # Persist job for resume
+        jobs = Path(cfg.work_dir) / "_luma_jobs.json"
+        try:
+            doc = json.loads(jobs.read_text()) if jobs.is_file() else {}
+        except Exception:
+            doc = {}
+        doc[job_id] = {"prompt": prompt[:120], "model": self.model, "cache_key": key}
+        jobs.parent.mkdir(parents=True, exist_ok=True)
+        jobs.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+
+        t0 = time.time()
+        while time.time() - t0 < cfg.anime_api_timeout:
+            req = urllib.request.Request(f"{self.API}/{job_id}", headers=self._headers())
+            with urllib.request.urlopen(req, timeout=60) as r:
+                st = json.loads(r.read().decode())
+            state = (st.get("state") or st.get("status") or "").lower()
+            if state in ("completed", "succeeded", "success"):
+                assets = st.get("assets") or {}
+                url = assets.get("video") or st.get("video", {}).get("url") if isinstance(st.get("video"), dict) else st.get("video")
+                if not url:
+                    raise ValueError(f"Luma completed but no video url: {list(st.keys())}")
+                raw = _fetch(url)
+                path = self.cache.put_bytes(key, raw, ".mp4", {"provider": "luma", "job": job_id})
+                log(f"  [luma/{self.model}] rendered {path.name}")
+                return path
+            if state in ("failed", "error", "canceled"):
+                raise RuntimeError(f"Luma job failed: {st}")
+            time.sleep(3.0)
+        raise TimeoutError("Luma poll timeout")
+
+
+class ViduProvider(VideoProvider):
+    """Vidu anime-oriented adapter (API key via VIDU_API_KEY)."""
+
+    name = "vidu"
+    API = "https://api.vidu.com/ent/v2/img2video"  # placeholder endpoint; override with ANIME_VIDEO_API_URL
+
+    def __init__(self):
+        self.cache = AssetCache("vidu")
+
+    def available(self) -> bool:
+        return bool(get_config().vidu_api_key)
+
+    def render(self, image, prompt, duration, size, seed=0, end_image=None, motion_ref=None):
+        cfg = get_config()
+        url = cfg.anime_video_api_url or self.API
+        key = self.cache.key("vidu", prompt, duration, seed)
+        hit = self.cache.get(key, ".mp4")
+        if hit:
+            return hit
+        buf = io.BytesIO()
+        image.convert("RGB").save(buf, "PNG")
+        payload = {
+            "prompt": prompt + ", consistent 2D anime character, clean illustration",
+            "image": base64.b64encode(buf.getvalue()).decode(),
+            "duration": float(duration),
+            "seed": int(seed),
+        }
+        body, ctype = _post(url, cfg.vidu_api_key, payload)
+        raw = _extract(body, ctype, "video")
+        if not raw:
+            raise ValueError("Vidu: no video in response")
+        return self.cache.put_bytes(key, raw, ".mp4", {"provider": "vidu"})
+
+
 def get_provider(model: str = "auto") -> VideoProvider:
     from scripts.model_router import resolve_alias
     cfg = get_config()
     m = resolve_alias(model)
     if m == "offline" or not cfg.has_any_video_key():
         return OfflineProvider()
+    if m in ("luma", "ray", "ray-2", "ray-3"):
+        return LumaProvider(draft=False)
+    if m in ("luma-draft", "ray-flash", "ray-flash-2"):
+        return LumaProvider(draft=True)
+    if m in ("vidu",):
+        return ViduProvider()
     if m in ("wan", "wan3"):
         return WanDraftProvider()
     if m in ("kling", "kling4", "kling3"):
         return KlingActionProvider("kling4" if m != "kling3" else "kling3")
     if m in ("seedance", "seedance25"):
         return SeedanceProvider()
+    # Prefer Luma when only LUMA_API_KEY is set
+    if cfg.luma_api_key and (m == "auto" or not cfg.fal_key):
+        return LumaProvider(draft=cfg.anime_draft_mode)
     if cfg.fal_key:
         return FalQueueProvider(m if m != "auto" else "h3max")
+    if cfg.vidu_api_key:
+        return ViduProvider()
     return OfflineProvider()
 
 

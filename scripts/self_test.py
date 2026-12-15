@@ -106,8 +106,8 @@ def run(keep: bool = False, quick: bool = False, out_dir: str | None = None) -> 
              ("city", "night", "rain", True, "Hello", 3.0) and (s1.setting, s1.time_of_day, s1.camera) == \
              ("ocean", "sunset", "pan-right")
         check("Text script inference", ok, f"{s0.setting}/{s0.time_of_day}/{s0.weather} + {s1.setting}/{s1.camera}")
-        layers, _ = paint_scene(s1, size, load_style("ghibli-painterly"))
-        check("Offline scene painter", len(layers) >= 4, f"{len(layers)} layers in {time.time() - t0:.1f}s")
+        layers, _ = paint_scene(s1, size, load_style("studio-ghibli"))
+        check("Offline scene painter", len(layers) >= 2, f"{len(layers)} layers in {time.time() - t0:.1f}s")
     except Exception as e:  # noqa: BLE001
         check("Script / painter", False, f"{type(e).__name__}: {e}")
         layers = None
@@ -267,48 +267,51 @@ def run(keep: bool = False, quick: bool = False, out_dir: str | None = None) -> 
     except Exception as e:  # noqa: BLE001
         check("Render test", False, f"{type(e).__name__}: {e}")
 
-    # 10s offline Sakuga demo
-    print("\nSakuga demo", flush=True)
+    # Ghibli-inspired painterly landscape demo (no strobes / harsh synth)
+    print("\nPainterly Ghibli demo", flush=True)
     try:
+        from scripts.painterly import render_landscape
+        from scripts.ken_burns import KenBurns
+        from scripts.renderer import Clip, Timeline, encode, frame_is_sane
+        from scripts.style_engine import StyleEngine, load_style
+        style = load_style("studio-ghibli")
+        engine = StyleEngine(style, 7)
+        sz = (640, 360) if quick else (960, 540)
+        plate = engine.grade(render_landscape(sz, time_of_day="golden-hour", setting="field",
+                                              t=0.0, seed=3, figure=True))
+        check("Painterly landscape frame", frame_is_sane(plate), f"mean={np.asarray(plate).mean():.1f}")
+        kb = KenBurns(plate, sz, 4.0 if quick else 8.0, "drift", style, 3, parallax=0.8)
+        ghibli_out = out_dir_p / "ghibli_demo.mp4"
+        tl = Timeline([Clip(4.0 if quick else 8.0, lambda t: engine.finish(kb.render(t), int(t * 12)),
+                            "cut", 0.0, name="meadow")])
+        encode(tl, ghibli_out, sz, 12 if quick else 24, crf=22)
+        ok = ghibli_out.is_file() and ghibli_out.stat().st_size > 5_000
+        probe = subprocess.run([ff, "-hide_banner", "-i", str(ghibli_out)],
+                               capture_output=True, text=True, errors="replace")
+        check("Ghibli offline demo MP4", ok and "Video:" in probe.stderr,
+              f"{ghibli_out.stat().st_size // 1024} KB")
+        # Clean manga path (no impact strobes)
         from scripts.sakuga_pipeline import build_project, render_project
-        demo_page = out_dir_p / "_sakuga_page.png"
-        page = Image.new("RGB", (900, 1200), (245, 242, 235))
+        demo_page = out_dir_p / "_clean_page.png"
+        page = Image.new("RGB", (800, 1000), (245, 242, 235))
         from PIL import ImageDraw
         d = ImageDraw.Draw(page)
-        panels = [(40, 40, 860, 420), (40, 450, 430, 780), (460, 450, 860, 780), (40, 810, 860, 1160)]
-        for i, r in enumerate(panels):
-            d.rectangle(r, fill=(210, 210, 215), outline=(10, 10, 15), width=5)
-            # radial speed lines on panel 0 and 3
-            if i in (0, 3):
-                cx, cy = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
-                for a in range(0, 360, 8):
-                    import math as _m
-                    d.line([(cx, cy), (cx + 400 * _m.cos(_m.radians(a)), cy + 400 * _m.sin(_m.radians(a)))],
-                           fill=(20, 20, 25), width=2)
-            else:
-                for j in range(15):
-                    d.line([(r[0] + 20, r[1] + 20 + j * 18), (r[2] - 20, r[1] + 40 + j * 16)],
-                           fill=(40, 40, 45), width=2)
+        for r in [(40, 40, 760, 450), (40, 480, 760, 960)]:
+            d.rectangle(r, fill=(210, 215, 220), outline=(20, 20, 25), width=4)
         page.save(demo_page)
-        project = build_project([demo_page], style="sakuga-jjk", aspect="16:9", intensity="shonen",
-                                colorize=True, model="offline", beats=3)
-        sakuga_out = out_dir_p / "sakuga_demo.mp4"
-        # Cap duration for quick tests
+        project = build_project([demo_page], style="studio-ghibli", aspect="16:9", intensity="mild",
+                                colorize=False, model="offline", beats=1)
+        clean_out = out_dir_p / "clean_manga_demo.mp4"
         for s in project.shots:
-            s.duration = min(float(s.duration), 1.2 if quick else 1.8)
-        summary = render_project(project, sakuga_out, seed=3, workers=1, preview=True,
-                                 max_cost=0.0, fx_intensity=1.0)
-        ok = sakuga_out.is_file() and sakuga_out.stat().st_size > 5_000
-        # ffprobe-ish via ffmpeg banner
-        probe = subprocess.run([ff, "-hide_banner", "-i", str(sakuga_out)],
-                               capture_output=True, text=True, errors="replace")
-        has_v = "Video:" in probe.stderr
-        check("Sakuga offline demo MP4", ok and has_v,
-              f"{summary.get('duration')}s, {summary.get('shots')} shots, {sakuga_out.stat().st_size // 1024} KB")
+            s.duration = min(float(s.duration), 1.5 if quick else 2.5)
+        summary = render_project(project, clean_out, seed=3, workers=1, preview=True,
+                                 max_cost=0.0, fx_intensity=0.2, impact_frames=False, no_sfx=True)
+        check("Clean manga offline (no strobes)", Path(summary["output"]).is_file(),
+              f"{summary.get('duration')}s impact={summary.get('impact_frames')}")
         if keep:
-            print(f"  Sakuga demo kept: {sakuga_out}", flush=True)
+            print(f"  Ghibli demo: {ghibli_out}\n  Clean manga: {clean_out}", flush=True)
     except Exception as e:  # noqa: BLE001
-        check("Sakuga demo", False, f"{type(e).__name__}: {e}")
+        check("Painterly / clean demo", False, f"{type(e).__name__}: {e}")
 
     if not keep and not out_dir:
         shutil.rmtree(out_dir_p, ignore_errors=True)

@@ -232,6 +232,29 @@ def even(n: int) -> int:
     return max(2, int(n) // 2 * 2)
 
 
+def frame_is_sane(img: Image.Image) -> bool:
+    """Reject all-black, all-white, or NaN/corrupted frames before encoding."""
+    a = np.asarray(img.convert("RGB"), dtype=np.float32)
+    if not np.isfinite(a).all():
+        return False
+    mean = float(a.mean())
+    std = float(a.std())
+    if mean < 2.0 or mean > 253.0:  # near solid black/white
+        return False
+    if std < 1.5:  # flat garbage
+        return False
+    return True
+
+
+def sanitize_frame(img: Image.Image, fallback: Image.Image | None = None) -> Image.Image:
+    if frame_is_sane(img):
+        return img
+    if fallback is not None and frame_is_sane(fallback):
+        return fallback
+    # Soft paper fallback rather than encoding corruption
+    return Image.new("RGB", img.size, (236, 232, 224))
+
+
 def encode(timeline: Timeline, out_path, size, fps: int = 24,
            post: Optional[Callable[[Image.Image, int, float], Image.Image]] = None,
            crf: int = 18, preset: str = "medium", quiet: bool = False) -> Path:
@@ -247,6 +270,8 @@ def encode(timeline: Timeline, out_path, size, fps: int = 24,
             "Install FFmpeg (see README) for full-quality MP4 output.")
         writer = GifWriter(out_path, size, fps)
     last_pct = -1
+    last_good = None
+    bad = 0
     try:
         for i in range(n):
             T = i / fps
@@ -255,11 +280,18 @@ def encode(timeline: Timeline, out_path, size, fps: int = 24,
                 img = img.resize(size, Image.BICUBIC)
             if post:
                 img = post(img, i, T)
+            if not frame_is_sane(img):
+                bad += 1
+                img = sanitize_frame(img, last_good)
+            else:
+                last_good = img
             writer.write(img)
             pct = int((i + 1) * 100 / n) // 10 * 10
             if not quiet and pct != last_pct:
                 log(f"  rendering {pct:3d}%  ({i + 1}/{n} frames)")
                 last_pct = pct
+        if bad and not quiet:
+            log(f"  [guard] replaced {bad} corrupted/blank frame(s)")
     except BaseException:
         if isinstance(writer, FFmpegWriter):
             try:

@@ -51,17 +51,32 @@ MOTION_BANK = {
     ),
 }
 
+# Anime cinematography grammar
+FRAMING = {
+    "ECU": "extreme close-up on the eyes, catchlights, emotional intensity",
+    "MCU": "medium close-up, shoulders up, clear facial acting",
+    "WS": "wide shot, full body in environment, establishing scale",
+    "OTS": "over-the-shoulder standoff, opponent soft in foreground",
+    "Low-Angle": "low-angle hero shot, powerful silhouette against sky",
+}
+
 CAMERA_BANK = {
-    "anticipation": "slow push-in, low angle",
-    "dash": "tracking side view with parallax speed lines",
-    "windup": "dutch angle tighten",
-    "impact": "locked frame then snap zoom punch",
-    "clash": "centered clash, slight orbit",
-    "follow_through": "whip pan following the force",
-    "aftermath": "slow dolly out",
-    "hold": "subtle ken burns drift",
-    "dialogue": "medium close-up drift",
-    "establish": "wide establishing push",
+    "anticipation": f"MCU, {FRAMING['MCU']}, slow push-in",
+    "dash": f"WS, {FRAMING['WS']}, tracking side view",
+    "windup": f"Low-Angle, {FRAMING['Low-Angle']}",
+    "impact": f"MCU, locked frame, restrained impact",
+    "clash": f"OTS, {FRAMING['OTS']}",
+    "follow_through": "whip pan following the force, WS",
+    "aftermath": "slow dolly out, WS to MCU",
+    "hold": f"MCU, {FRAMING['MCU']}, subtle ken burns drift",
+    "dialogue": f"MCU, {FRAMING['MCU']}",
+    "establish": f"WS, {FRAMING['WS']}, slow push",
+}
+
+PACING = {
+    "ghibli-breath": {"hold_mult": 1.35, "cut_density": 0.6},
+    "shonen-escalation": {"hold_mult": 0.85, "cut_density": 1.4},
+    "dramatic-reveal": {"hold_mult": 1.15, "cut_density": 0.9},
 }
 
 IMPACT_KIND = {
