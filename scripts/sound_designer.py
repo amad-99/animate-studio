@@ -76,13 +76,65 @@ def design_shot(shot: ShotSpec) -> ShotSpec:
 def design_project(project: StoryboardProject, fetch_missing: bool = False) -> StoryboardProject:
     if fetch_missing:
         try:
-            from scripts.sfx_fetcher import fetch_pack
-            kinds = {ev.kind for s in project.shots for ev in (s.impacts or [])}
-            fetch_pack(sorted(kinds) or None)
+            from scripts.audio_bootstrap import ensure_audio_ready
+            ensure_audio_ready(fetch=True)
         except Exception:  # noqa: BLE001
-            pass
+            try:
+                from scripts.sfx_fetcher import fetch_pack
+                kinds = {ev.kind for s in project.shots for ev in (s.impacts or [])}
+                fetch_pack(sorted(kinds) or None)
+            except Exception:  # noqa: BLE001
+                pass
     project.shots = [design_shot(s) for s in project.shots]
     return project
+
+
+def design_script_scenes(scenes, style_name: str = "") -> list:
+    """Attach frame-accurate SFX/ambience dicts onto script Shot dataclasses for deliver()."""
+    from scripts.audio_bootstrap import ensure_audio_ready
+    ensure_audio_ready(fetch=True)
+    one_piece = "one-piece" in (style_name or "").lower() or "onepiece" in (style_name or "").lower()
+    for s in scenes:
+        text = f"{getattr(s, 'description', '')} {getattr(s, 'prompt', '')} {getattr(s, 'weather', '')}".lower()
+        dur = float(getattr(s, "duration", 4.0) or 4.0)
+        cues = list(getattr(s, "sfx", None) or [])
+        amb = list(getattr(s, "ambience", None) or [])
+        # Always give a bed
+        if not amb:
+            if "rain" in text or getattr(s, "weather", "") == "rain":
+                amb = [{"type": "rain"}]
+            elif "ocean" in text or getattr(s, "setting", "") == "ocean":
+                amb = [{"type": "waves"}]
+            else:
+                amb = [{"type": "wind"}]
+        # Combat / Haki events
+        mid = round(dur * 0.45, 2)
+        late = round(dur * 0.72, 2)
+        if any(k in text for k in ("punch", "hit", "strike", "clash", "finisher", "haki", "battle", "fight")):
+            cues += [
+                {"type": "whoosh", "at": max(0.0, mid - 0.15), "gain": 0.55},
+                {"type": "heavy_impact", "at": mid, "gain": 1.0},
+                {"type": "rumble", "at": mid + 0.2, "gain": 0.45},
+            ]
+            if one_piece or "haki" in text or "lightning" in text:
+                cues.append({"type": "electric", "at": mid + 0.05, "gain": 0.85})
+            if "slash" in text or "sword" in text:
+                cues.append({"type": "clang", "at": late, "gain": 0.9})
+            if "explod" in text or "shockwave" in text:
+                cues.append({"type": "explosion", "at": late, "gain": 0.85})
+        if "foot" in text or "run" in text or "dash" in text:
+            cues.append({"type": "whoosh", "at": round(dur * 0.25, 2), "gain": 0.5})
+        # Dedup by (type, at)
+        seen = set()
+        uniq = []
+        for c in cues:
+            key = (c.get("type"), round(float(c.get("at", 0)), 2))
+            if key not in seen:
+                seen.add(key)
+                uniq.append(c)
+        s.sfx = uniq  # type: ignore[attr-defined]
+        s.ambience = amb  # type: ignore[attr-defined]
+    return scenes
 
 
 def timeline_file_cues(shots: list[ShotSpec]) -> list[dict]:

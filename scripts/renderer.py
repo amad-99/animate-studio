@@ -373,6 +373,39 @@ def conform_fps(src, dest, fps: int = 24, on_twos: bool = False) -> Path:
     return dest
 
 
+def concat_videos(parts, out_path, quiet: bool = False) -> Path:
+    """Stitch MP4 scene chunks with FFmpeg concat demuxer (stream copy when possible)."""
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    paths = [Path(p) for p in parts if p and Path(p).is_file()]
+    if not paths:
+        raise ValueError("concat_videos: no input parts")
+    if len(paths) == 1:
+        if paths[0].resolve() != out_path.resolve():
+            out_path.write_bytes(paths[0].read_bytes())
+        return out_path
+    ff = find_ffmpeg()
+    if not ff:
+        raise RuntimeError("FFmpeg required to stitch scene chunks")
+    lst = out_path.with_suffix(".concat.txt")
+    lst.write_text("".join(f"file '{p.resolve().as_posix()}'\n" for p in paths), encoding="utf-8")
+    cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
+           "-i", str(lst), "-c", "copy", "-movflags", "+faststart", str(out_path)]
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=600)
+    if r.returncode != 0:
+        # Re-encode fallback
+        cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
+               "-i", str(lst), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+               "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out_path)]
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=1200)
+        if r.returncode != 0:
+            raise RuntimeError(f"concat_videos failed: {r.stderr[-400:]}")
+    if not quiet:
+        log(f"  stitched {len(paths)} scene chunk(s) → {out_path.name}")
+    lst.unlink(missing_ok=True)
+    return out_path
+
+
 def extract_native_audio(src, dest) -> Path | None:
     """Pull the audio stream from a native-audio AI clip (e.g. Seedance)."""
     src, dest = Path(src), Path(dest)

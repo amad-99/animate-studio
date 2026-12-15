@@ -10,8 +10,8 @@
     {
       "name": "anime-motion-studio",
       "source": "./",
-      "description": "Studio-grade 2D anime director — Luma/fal cloud video + clean Ghibli/TOHO offline painterly mode.",
-      "version": "2.1.0",
+      "description": "Studio-grade 2D anime director v3 hybrid — Python + Remotion/GLSL, Luma/fal cloud, clean offline fallback.",
+      "version": "3.0.0",
       "license": "MIT",
       "keywords": [
         "anime",

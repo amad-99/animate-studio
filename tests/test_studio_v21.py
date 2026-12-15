@@ -72,3 +72,52 @@ def test_luma_payload_shape():
     assert p.model  # draft model name set
     # unavailable without key
     assert p.available() in (True, False)
+
+
+def test_one_piece_style_loads():
+    from scripts.style_engine import list_styles, load_style
+    assert "one-piece" in list_styles()
+    st = load_style("one-piece")
+    assert st["name"] == "one-piece"
+    assert st["sakuga"].get("impact_frames") is True
+    assert int(st["stylization"]["edge_thickness"]) >= 3
+
+
+def test_nl_duration_and_style_parsing():
+    from scripts.config import MAX_DURATION_SEC
+    from scripts.prompt_director import (
+        clamp_duration, chunk_duration, detect_style_from_text,
+        expand_plain_prompt, infer_duration_from_story, parse_duration_from_text,
+    )
+    assert parse_duration_from_text("fight for 30 seconds") == 30.0
+    assert parse_duration_from_text("about 3 minutes of chaos") == 180.0
+    assert parse_duration_from_text("make it 6 minutes long") == float(MAX_DURATION_SEC)
+    assert clamp_duration(999) == float(MAX_DURATION_SEC)
+    assert detect_style_from_text("One Piece style Wano duel") == "one-piece"
+    d = infer_duration_from_story("A short punch clash")
+    assert 1 <= d <= 300
+    board = expand_plain_prompt(
+        "Luffy vs Kaido in One Piece style for 45 seconds. Then a Haki shockwave finisher.",
+    )
+    assert board["style"] == "one-piece"
+    assert abs(board["target_duration"] - 45.0) < 0.01
+    assert len(board["scenes"]) >= 2  # >15s → chunked
+    assert all(4 <= s.duration <= 15.5 for s in board["scenes"][:-1]) or len(board["scenes"]) == 1
+    chunks = chunk_duration(300)
+    assert abs(sum(chunks) - 300) < 0.5
+    assert all(c <= 15.5 for c in chunks)
+
+
+def test_audio_bootstrap_creates_nonempty_streams(tmp_path, monkeypatch):
+    from scripts import audio_bootstrap as ab
+    from scripts.config import get_config
+    cfg = get_config()
+    # Point assets at temp dirs
+    monkeypatch.setattr(cfg, "assets_sfx", tmp_path / "sfx")
+    monkeypatch.setattr(cfg, "assets_bgm", tmp_path / "bgm")
+    cfg.assets_sfx.mkdir()
+    cfg.assets_bgm.mkdir()
+    result = ab.ensure_audio_ready(fetch=False)
+    assert result["bgm"]
+    assert Path(result["bgm"]).is_file() and Path(result["bgm"]).stat().st_size > 1000
+    assert any((cfg.assets_sfx / f"{k}.wav").is_file() for k in ("heavy_impact", "whoosh", "electric"))

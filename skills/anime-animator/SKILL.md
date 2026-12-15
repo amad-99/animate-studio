@@ -5,27 +5,31 @@ description: Studio-grade 2D anime director. Claude Code delegates heavy animati
 
 # Anime Animator
 
-CLI: `${CLAUDE_PLUGIN_ROOT}/scripts/cli.py`. You are the Director — plan shots, pick style/model, confirm
-cost, then render. Cloud keys optional (`LUMA_API_KEY`, `FAL_KEY`). Offline painterly is valid and preferred
-for calm scenes. Defaults: `studio-ghibli`, impact frames OFF, synth SFX OFF.
+CLI: `${CLAUDE_PLUGIN_ROOT}/scripts/cli.py`. You are the Director.
 
-## Studio workflow
+**How frames are made (Opuscar-like pipeline, our styles):**
+JavaScript `StyleWorld` in `studio/` draws every frame from the prompt + style preset
+(`one-piece`, `studio-ghibli`, `toho-cinematic`, `david-production`, …). Remotion uses
+headless Chrome to screenshot `render(t)`, ffmpeg stitches MP4, `scripts/sfx.py` synthesizes
+BGM/SFX locally. **Do not** clone Lemo-Opuscar skins. **Do not** require Luma/fal.
 
-1. Script & Character Bible → 2. Storyboard/plan → 3. `--draft` preview → 4. Final render.
-Only pass `--impact-frames` / `--auto-sfx` when the user asks for shonen flashes or sound design.
+## Plain-text prompts (preferred)
+
+When the user types **only a story**:
+
+1. Do not ask for API keys, audio files, JSON, or CLI flags.
+2. Detect style (`One Piece` → `one-piece`) and duration (max 300s).
+3. Run:
+
+```
+PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --input "<exact user prompt>"
+```
+
+If Remotion deps are missing, tell them **once**: `cd "${CLAUDE_PLUGIN_ROOT}/studio" && npm install`.
 
 ## 0. Before the first render
 
-1. Find a Python 3 interpreter: try `python3`, then `python`, then `py -3` on Windows. Use it as `PY` below.
-2. Run the self-test once per session:
-   `PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --self-test --quick`
-   - If Pillow or NumPy are missing, ask the user to approve
-     `PY -m pip install -r "${CLAUDE_PLUGIN_ROOT}/requirements.txt"`.
-   - If FFmpeg is missing, tell the user the exact install command for their OS and wait for approval:
-     macOS `brew install ffmpeg` · Windows `winget install Gyan.FFmpeg` · Debian/Ubuntu `sudo apt install ffmpeg`
-     · any OS, no admin: `PY -m pip install imageio-ffmpeg` (the CLI finds that binary automatically).
-     Without FFmpeg the CLI still works but writes a half-size GIF preview instead of an MP4.
-3. Always quote paths. Users' paths often contain spaces.
+Python: `python3` / `python` / `py -3`. Quote paths with spaces.
 
 ## 1. Pick the mode
 
@@ -37,15 +41,33 @@ Only pass `--impact-frames` / `--auto-sfx` when the user asks for shonen flashes
 | A prompt, story idea, or script (text or JSON) | `--mode script` | `--storyboard-only`, `--use-api`, `--fit-voiceover` |
 
 Shared options: `--style`, `--duration`, `--fps`, `--voiceover`, `--bgm`, `--output`,
-`--aspect 16:9|9:16|2.39:1|1:1|4:3|21:9`, `--preview`, `--particles`, `--transition`, `--seed`.
+`--aspect 16:9|9:16|2.39:1|1:1|4:3|21:9`, `--preview`, `--particles`, `--transition`, `--seed`,
+`--engine python|remotion|auto`, `--hybrid`, `--remotion-preview`, `--doctor`, `--preset`.
+
+## Hybrid Remotion engine (Upgrades 101–200)
+
+- All TS/Remotion/GLSL code lives in `${CLAUDE_PLUGIN_ROOT}/studio/`.
+- Python builds `StoryboardProject` (`work/<id>/storyboard.json`) then
+  `scripts/remotion_bridge.py` writes `studio/public/project_manifest.json`
+  (schema: `schemas/render_manifest.schema.json`).
+- `--engine python` — never calls Node; Pillow/FFmpeg path (Upgrades 1–100).
+- `--engine remotion` / `auto` — stages media + `npx remotion render AnimeEpisode`.
+- Live scrubbing: `--remotion-preview` or `py scripts/dev.py preview`.
+- Remotion composition rules: deterministic frames only (no wall-clock random);
+  use `useAnimeFrame(2|3)` for on-twos/threes; seek GSAP via `timeline.seek(frame/fps)`;
+  shaders use `u_time = frame/fps`; keep impact flashes vector/ink (never photo invert).
+- Install Node deps once: `py "${CLAUDE_PLUGIN_ROOT}/scripts/dev.py" install`
+  (persistent plugin installs may use `${CLAUDE_PLUGIN_DATA}` for caches).
+- Diagnose: `PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --doctor`
 
 ### Choosing a style (`--style`)
 Run `PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --list-styles` to see the presets, or match the request's mood:
-- `sakuga-jjk`: high-contrast cyan rim, electric aura, aggressive hit-stop (default for fights).
-- `sakuga-onepiece`: warm rim, bold impact silhouettes, elastic smear, debris.
-- `cel-classic`: crisp TV-anime cel look. Default for photo/script when unspecified.
-- `ghibli-painterly`: soft, warm, pastoral.
-- `shonen-dramatic`: punchy contrast, embers, wipe/flash cuts.
+- `one-piece`: Wano-arc bold ink, hard cel shading, Haki lightning, shockwaves (plain-text default when mentioned).
+- `sakuga-onepiece`: legacy alias-compatible warm rim / debris look (kept for compatibility).
+- `sakuga-jjk`: high-contrast cyan rim, electric aura, aggressive hit-stop.
+- `cel-classic`: crisp TV-anime cel look.
+- `studio-ghibli` / `ghibli-painterly`: soft, warm, pastoral.
+- `toho-cinematic` / `david-production` / `shonen-dramatic`: cinematic / punchy alternatives.
 
 ## 1b. Mode (sakuga): Sakuga Director
 
