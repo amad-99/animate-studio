@@ -284,13 +284,22 @@ def run_sakuga(args):
     cfg.ensure_dirs()
     print_mode_banner(cfg)
     _apply_export_preset(args)
+    if not getattr(args, "allow_offline", False) and not cfg.has_any_video_key():
+        raise ValueError(
+            "Cloud rendering required: set LUMA_API_KEY or FAL_KEY in .env "
+            "(pass --allow-offline only if you explicitly want local Pillow encode)."
+        )
     style = args.style or "studio-ghibli"
     rtl = not args.ltr
     intensity = args.intensity or "mild"
-    model = args.model or ("wan" if args.draft else "auto")
-    if args.animate == "off" or model == "offline" or not cfg.has_any_video_key():
-        if not cfg.has_any_video_key() and not getattr(cfg, "luma_api_key", None):
+    model = args.model or ("luma" if args.draft else "auto")
+    if args.animate == "off" or model == "offline":
+        if getattr(args, "allow_offline", False):
             model = "offline"
+        elif not cfg.has_any_video_key():
+            raise ValueError("Cloud key required (or pass --allow-offline).")
+    elif not cfg.has_any_video_key() and getattr(args, "allow_offline", False):
+        model = "offline"
     # Impact frames / synth SFX are opt-in
     want_impact = bool(getattr(args, "impact_frames", False)) and not getattr(args, "no_impact_frames", False)
     want_sfx = bool(getattr(args, "auto_sfx", False)) and not args.no_sfx
@@ -382,12 +391,57 @@ def scene_sound(s):
 
 def run_script(args):
     from scripts import api_hooks
+    from scripts.audio_bootstrap import default_bgm_path, ensure_audio_ready
+    from scripts.config import MAX_DURATION_SEC
+    from scripts.prompt_director import (
+        clamp_duration, detect_style_from_text, expand_plain_prompt,
+        infer_duration_from_story, parse_duration_from_text,
+    )
     from scripts.renderer import VideoFileClip
     from scripts.script_storyboard import contact_sheet, flatten, paint_scene, parse_script, storyboard_to_json
+    from scripts.sound_designer import design_script_scenes
+
+    # Zero-touch audio before anything else
+    ensure_audio_ready(fetch=True)
+
+    from scripts.config import get_config
+    cfg = get_config()
+    if not getattr(args, "allow_offline", False) and not cfg.has_any_video_key():
+        raise ValueError(
+            "Cloud rendering required: set LUMA_API_KEY or FAL_KEY in .env "
+            "(pass --allow-offline only if you explicitly want local Pillow encode)."
+        )
+    # Prefer cloud image/video hooks whenever keys exist
+    if cfg.has_any_video_key() or api_hooks.image_api_configured():
+        args.use_api = True
 
     src = " ".join(args.input)
-    board = parse_script(src)
-    style = load_style(args.style or board.get("style"))
+    src_path = Path(src) if args.input and len(args.input) == 1 else None
+    is_plain = not (src_path and src_path.is_file()) and not src.lstrip().startswith(("{", "["))
+
+    # Natural-language style + duration (no flags required)
+    nl_style = detect_style_from_text(src, args.style)
+    nl_dur = parse_duration_from_text(src)
+    if args.duration is not None:
+        target = clamp_duration(args.duration)
+    elif nl_dur is not None:
+        target = nl_dur
+    else:
+        target = None
+
+    if is_plain and (nl_style or target or not src_path):
+        board = expand_plain_prompt(src, style=nl_style or args.style or "one-piece", duration=target)
+        log(f"[prompt] plain-text → style={board['style']} duration={board['target_duration']:.0f}s "
+            f"scenes={len(board['scenes'])} (max {MAX_DURATION_SEC}s)")
+    else:
+        board = parse_script(src)
+        if not board.get("style"):
+            board["style"] = nl_style or args.style
+        if target is None and not args.duration:
+            target = parse_duration_from_text(src) or infer_duration_from_story(src)
+
+    style_name = args.style or board.get("style") or nl_style or "one-piece"
+    style = load_style(style_name)
     engine = StyleEngine(style, args.seed)
     if board.get("resolution") and not (args.width or args.height):
         args.width, args.height = (int(v) for v in board["resolution"])
@@ -395,26 +449,61 @@ def run_script(args):
         args.fps = int(board["fps"])
     size, fps = resolve_size(args, style)
     args.voiceover = args.voiceover or board.get("voiceover")
-    args.bgm = args.bgm or board.get("bgm")
+    args.bgm = args.bgm or board.get("bgm") or (str(default_bgm_path()) if default_bgm_path() else None)
+
+    # Optional TTS from dialogue lines when a key/module is available
+    dialogue = board.get("dialogue_lines") or []
+    if not args.voiceover and dialogue:
+        try:
+            from scripts.edge_tts_voice import synthesize
+            vo_path = Path("outputs") / f"_tts_{args.seed}.wav"
+            vo_path.parent.mkdir(parents=True, exist_ok=True)
+            got = synthesize(" ".join(dialogue), vo_path)
+            if got:
+                args.voiceover = str(got)
+                log(f"[audio] TTS voiceover → {got}")
+        except Exception as e:  # noqa: BLE001
+            log(f"[audio] TTS skipped ({e})")
+
     shots = board["scenes"]
+    # Lock character bank before Scene 1 (shared refs across chunks)
+    try:
+        from scripts.character_bank import CharacterBank
+        from scripts.config import get_config
+        bank = CharacterBank(get_config().work_dir / f"chars_{args.seed}")
+        board["characters_locked"] = True
+        log(f"[chars] character bank locked ({len(bank.characters)} sheet(s))")
+    except Exception as e:  # noqa: BLE001
+        log(f"[chars] bank skipped: {e}")
+
     mo = style["motion"]
     tdur = float(mo["transition_duration"])
 
     if args.scene_duration:
         for s in shots:
             s.duration = args.scene_duration
-    target = args.duration
     if args.fit_voiceover and args.voiceover:
         from scripts.audio_mixer import probe_duration
         vd = probe_duration(args.voiceover)
         if vd:
-            target = vd + 0.8
-    if target:
-        overlap = tdur * (len(shots) - 1)
-        k = (target + overlap) / max(sum(s.duration for s in shots), 1e-6)
+            target = clamp_duration(vd + 0.8)
+    if target is None:
+        target = clamp_duration(sum(float(s.duration) for s in shots))
+    else:
+        target = clamp_duration(target)
+    # Scale / re-chunk to target (12–15s scenes when >15s already from expand_plain_prompt)
+    total = sum(float(s.duration) for s in shots)
+    if total > 0 and abs(total - target) > 0.35:
+        overlap = tdur * max(0, len(shots) - 1)
+        k = (target + overlap) / max(total, 1e-6)
         for s in shots:
-            s.duration = round(max(1.0, s.duration * k), 2)
-        log(f"  scene timing scaled x{k:.2f} to fit {target:.1f}s")
+            s.duration = round(max(1.0, float(s.duration) * k), 2)
+        log(f"  scene timing scaled x{k:.2f} to fit {target:.1f}s (clamped ≤{MAX_DURATION_SEC})")
+
+    # Auto sound design for every scene (punches, Haki, etc.)
+    if not args.no_sfx:
+        design_script_scenes(shots, style_name=style["name"])
+        args.no_sfx = False  # ensure deliver synthesizes
 
     out = output_path(args)
     args.output = str(out)
@@ -423,6 +512,8 @@ def run_script(args):
     use_api = args.use_api and (api_hooks.image_api_configured() or api_hooks.video_api_configured())
     if args.use_api and not use_api:
         log("[info] --use-api given but ANIME_IMAGE_API_URL / ANIME_VIDEO_API_URL are not set; painting offline.")
+
+    want_impact = bool(style.get("sakuga", {}).get("impact_frames")) or getattr(args, "impact_frames", False)
 
     clips, thumbs = [], []
     for s in shots:
@@ -462,8 +553,17 @@ def run_script(args):
             sx, sy = meta["sun"]
             rays = LightRays(size, rays_amt, origin=(sx, min(sy, 0.3) - 0.1), seed=s.seed)
         render = with_effects(render, size, particles, density, s.seed, rays)
+        if want_impact:
+            from scripts.impact_frames import SakugaImpactFX
+            from scripts.schemas import ImpactEvent
+            evs = [ImpactEvent(t=float(s.duration) * 0.45, kind="heavy_punch", invert=True,
+                               intensity=1.0, hit_stop_frames=2)]
+            render = SakugaImpactFX(render, size, evs, fps=fps, seed=s.seed, intensity=0.85, enabled=True).render
         tr = s.transition or args.transition or mo["transition_type"]
-        amb, cues = scene_sound(s) if not args.no_sfx else ([], [])
+        amb = getattr(s, "ambience", None) or []
+        cues = getattr(s, "sfx", None) or []
+        if not amb and not cues and not args.no_sfx:
+            amb, cues = scene_sound(s)
         clips.append(Clip(s.duration, render, tr, tdur, None if args.no_captions else (s.caption or None),
                           f"scene{s.index + 1}", sfx=cues, ambience=amb))
 
@@ -472,15 +572,22 @@ def run_script(args):
     sb_json.parent.mkdir(parents=True, exist_ok=True)
     data = storyboard_to_json(board)
     data["style"] = style["name"]
+    data["target_duration"] = target
     sb_json.write_text(json.dumps(data, indent=2), encoding="utf-8")
     contact_sheet(board, thumbs, sb_png)
     log(f"Storyboard: {sb_json}  +  {sb_png}")
-    extra = {"storyboard_json": str(sb_json.resolve()), "storyboard_png": str(sb_png.resolve()), "scenes": len(shots)}
+    extra = {"storyboard_json": str(sb_json.resolve()), "storyboard_png": str(sb_png.resolve()),
+             "scenes": len(shots), "style": style["name"], "target_duration": target}
     if args.storyboard_only:
         summary = {"output": None, "mode": "script", **extra,
-                   "duration": round(sum(s.duration for s in shots) - tdur * (len(shots) - 1), 2)}
+                   "duration": round(sum(s.duration for s in shots) - tdur * max(0, len(shots) - 1), 2)}
         print(json.dumps(summary))
         return summary
+    # Force audio path: never silent when BGM/SFX available
+    if not args.bgm:
+        bp = default_bgm_path()
+        if bp:
+            args.bgm = str(bp)
     return deliver(clips, args, size, fps, engine, extra)
 
 
@@ -548,6 +655,8 @@ def build_parser():
     e.add_argument("--doctor", action="store_true", help="diagnose Python/Node/Remotion/FFmpeg/API keys")
     e.add_argument("--remotion-preview", action="store_true",
                    help="launch npx remotion studio (live scrubbing) instead of encoding")
+    e.add_argument("--allow-offline", action="store_true",
+                   help="permit Pillow offline encode when no cloud key (off by default)")
 
     a = p.add_argument_group("photo mode")
     a.add_argument("--motion", default="auto", choices=MOTIONS)
@@ -637,10 +746,23 @@ def main(argv=None):
             args.ltr = True
         if args.plan and not args.mode:
             args.mode = "manga"
+        # Plain-text prompt with no --mode → script pipeline (One Piece zero-touch)
+        if not args.mode and args.input:
+            p = Path(args.input[0]) if len(args.input) == 1 else None
+            looks_image = p and p.is_file() and p.suffix.lower() in (
+                ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
+            looks_json = p and p.is_file() and p.suffix.lower() == ".json"
+            if not looks_image and not looks_json:
+                args.mode = "script"
+                log("[prompt] plain-text detected → --mode script (auto style/duration/audio)")
         if not args.mode or not (args.input or (args.mode == "manga" and args.plan)):
             parser.error("--mode and --input are required (or use --list-styles / --self-test / --doctor)")
         if args.duration is not None and args.duration <= 0:
             parser.error("--duration must be positive")
+        if args.duration is not None and args.duration > 300:
+            from scripts.config import MAX_DURATION_SEC
+            log(f"[duration] clamping --duration {args.duration} → {MAX_DURATION_SEC}s")
+            args.duration = float(MAX_DURATION_SEC)
         # Non-sakuga modes keep the Python engine unless remotion is forced with a storyboard bridge later
         if args.mode != "sakuga" and getattr(args, "engine", "auto") == "remotion":
             log("[engine] remotion path is wired for sakuga first; using python encode for this mode")

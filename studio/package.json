@@ -14,21 +14,19 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@remotion/cli": "^4.0.240",
-    "@remotion/media-utils": "^4.0.240",
-    "@remotion/player": "^4.0.240",
-    "@remotion/transitions": "^4.0.240",
-    "@remotion/three": "^4.0.240",
-    "@remotion/lottie": "^4.0.240",
-    "@remotion/captions": "^4.0.240",
-    "@remotion/motion-blur": "^4.0.240",
+    "@remotion/cli": "4.0.240",
+    "@remotion/media-utils": "4.0.240",
+    "@remotion/player": "4.0.240",
+    "@remotion/transitions": "4.0.240",
+    "@remotion/lottie": "4.0.240",
+    "@remotion/captions": "4.0.240",
     "animejs": "^3.2.2",
     "gsap": "^3.12.5",
     "lottie-web": "^5.12.2",
     "pixi.js": "^8.6.6",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "remotion": "^4.0.240",
+    "remotion": "4.0.240",
     "three": "^0.170.0",
     "zod": "^3.23.8"
   },
@@ -40,3 +38,4 @@
     "vitest": "^2.1.4"
   }
 }
+

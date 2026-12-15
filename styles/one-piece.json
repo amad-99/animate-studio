@@ -1,0 +1,74 @@
+{
+  "name": "one-piece",
+  "display_name": "One Piece (Wano)",
+  "description": "Wano-arc One Piece: bold 3–5px ink silhouettes, hard 2-tone cel shading, Conqueror's Haki crimson lightning, glass-fracture shockwaves, golden-hour rim light, squash-stretch dashes and ink impact flashes.",
+  "grading": {
+    "contrast": 1.45,
+    "saturation": 1.38,
+    "warmth": 0.12,
+    "brightness": 1.03,
+    "gamma": 0.96,
+    "tint_rgb": [1.06, 1.0, 0.94],
+    "shadow_tint": [0.12, 0.04, 0.08],
+    "shadow_tint_strength": 0.32,
+    "highlight_tint": [1.0, 0.88, 0.55],
+    "highlight_tint_strength": 0.22,
+    "smooth": false
+  },
+  "stylization": {
+    "edge_strength": 1.0,
+    "edge_threshold": 0.11,
+    "edge_thickness": 3,
+    "edge_color": [0.04, 0.02, 0.03],
+    "posterize_levels": 4,
+    "posterize_mix": 0.72,
+    "halftone_intensity": 0.08,
+    "halftone_cell": 8,
+    "grain_amount": 0.02,
+    "rim_strength": 0.55,
+    "rim_color": [1.0, 0.72, 0.28]
+  },
+  "atmosphere": {
+    "particle_type": "embers",
+    "particle_density": 0.75,
+    "vignette_strength": 0.38,
+    "vignette_softness": 0.5,
+    "bloom_glow": 0.42,
+    "bloom_threshold": 0.68,
+    "bloom_radius": 12,
+    "light_rays": 0.28
+  },
+  "motion": {
+    "camera_speed": 1.7,
+    "zoom_range": [1.0, 1.35],
+    "transition_type": "wipe",
+    "transition_duration": 0.22,
+    "fps": 24,
+    "ease": "ease_in_out",
+    "shake": 0.012,
+    "parallax": 1.2
+  },
+  "manga": {
+    "panel_hold": 1.7,
+    "speed_lines": "always",
+    "action_threshold": 0.08,
+    "transition": "wipe",
+    "focus_zoom": 1.35
+  },
+  "sakuga": {
+    "intensity": "shonen",
+    "impact_frames": true,
+    "hit_stop_frames": 2,
+    "chromatic_burst": false,
+    "smear_strength": 1.15,
+    "debris": true,
+    "electric_aura": true,
+    "ink_splatter": true,
+    "letterbox_on_climax": true,
+    "haki_lightning": true,
+    "shockwave_glass": true,
+    "impact_invert_count": 3
+  },
+  "palette": { "saturation": 1.4, "contrast": 1.35, "warmth": 0.14 },
+  "captions": { "font_size": 0.052, "color": [255, 248, 235], "stroke": [35, 12, 8] }
+}

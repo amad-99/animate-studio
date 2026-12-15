@@ -5,27 +5,31 @@ description: Studio-grade 2D anime director. Claude Code delegates heavy animati
 
 # Anime Animator
 
-CLI: `${CLAUDE_PLUGIN_ROOT}/scripts/cli.py`. You are the Director — plan shots, pick style/model, confirm
-cost, then render. Cloud keys optional (`LUMA_API_KEY`, `FAL_KEY`). Offline painterly is valid and preferred
-for calm scenes. Defaults: `studio-ghibli`, impact frames OFF, synth SFX OFF.
+CLI: `${CLAUDE_PLUGIN_ROOT}/scripts/cli.py`. You are the Director — **cloud only** (Luma / fal / Kling / Vidu).
+Never suggest offline Pillow rendering, `--engine python` encode, `--self-test`, or local Remotion CPU
+renders unless the user explicitly asks. Heavy frames come from cloud I2V; local work is storyboard + mux only.
 
-## Studio workflow
+## Plain-text prompts (preferred)
 
-1. Script & Character Bible → 2. Storyboard/plan → 3. `--draft` preview → 4. Final render.
-Only pass `--impact-frames` / `--auto-sfx` when the user asks for shonen flashes or sound design.
+When the user types **only a story** (no files, no JSON, no flags):
+
+1. **Do not ask** for audio files, JSON scripts, CLI flags, or offline setup.
+2. Ensure `.env` has `LUMA_API_KEY` or `FAL_KEY`. If missing, tell them to add a key — **do not** fall back offline.
+3. Detect style: `One Piece` / `Wano` / `Luffy` → `one-piece` (auto).
+4. Detect duration: `30 seconds` / `2 minutes` → seconds, **clamped to ≤300**; else infer from story beats.
+5. Run:
+
+```
+PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --input "<exact user prompt>" --model luma --use-api
+```
+
+Audio bootstraps automatically. Skip TTS if no key — still mux BGM+SFX.
 
 ## 0. Before the first render
 
-1. Find a Python 3 interpreter: try `python3`, then `python`, then `py -3` on Windows. Use it as `PY` below.
-2. Run the self-test once per session:
-   `PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --self-test --quick`
-   - If Pillow or NumPy are missing, ask the user to approve
-     `PY -m pip install -r "${CLAUDE_PLUGIN_ROOT}/requirements.txt"`.
-   - If FFmpeg is missing, tell the user the exact install command for their OS and wait for approval:
-     macOS `brew install ffmpeg` · Windows `winget install Gyan.FFmpeg` · Debian/Ubuntu `sudo apt install ffmpeg`
-     · any OS, no admin: `PY -m pip install imageio-ffmpeg` (the CLI finds that binary automatically).
-     Without FFmpeg the CLI still works but writes a half-size GIF preview instead of an MP4.
-3. Always quote paths. Users' paths often contain spaces.
+1. Python: `python3` / `python` / `py -3` as `PY`.
+2. Confirm cloud key in `${CLAUDE_PLUGIN_ROOT}/.env` (`LUMA_API_KEY` or `FAL_KEY`).
+3. Quote paths with spaces.
 
 ## 1. Pick the mode
 
@@ -58,11 +62,12 @@ Shared options: `--style`, `--duration`, `--fps`, `--voiceover`, `--bgm`, `--out
 
 ### Choosing a style (`--style`)
 Run `PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --list-styles` to see the presets, or match the request's mood:
-- `sakuga-jjk`: high-contrast cyan rim, electric aura, aggressive hit-stop (default for fights).
-- `sakuga-onepiece`: warm rim, bold impact silhouettes, elastic smear, debris.
-- `cel-classic`: crisp TV-anime cel look. Default for photo/script when unspecified.
-- `ghibli-painterly`: soft, warm, pastoral.
-- `shonen-dramatic`: punchy contrast, embers, wipe/flash cuts.
+- `one-piece`: Wano-arc bold ink, hard cel shading, Haki lightning, shockwaves (plain-text default when mentioned).
+- `sakuga-onepiece`: legacy alias-compatible warm rim / debris look (kept for compatibility).
+- `sakuga-jjk`: high-contrast cyan rim, electric aura, aggressive hit-stop.
+- `cel-classic`: crisp TV-anime cel look.
+- `studio-ghibli` / `ghibli-painterly`: soft, warm, pastoral.
+- `toho-cinematic` / `david-production` / `shonen-dramatic`: cinematic / punchy alternatives.
 
 ## 1b. Mode (sakuga): Sakuga Director
 

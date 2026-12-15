@@ -11,6 +11,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
+# Hard cap for plain-text / dynamic duration videos (5 minutes).
+MAX_DURATION_SEC = 300
+
 
 def _load_dotenv(path: Path | None = None) -> None:
     """Minimal .env loader (no dependency required). python-dotenv used when installed."""
@@ -88,6 +91,9 @@ class Config:
 
     # Audio
     freesound_api_key: str | None = None
+    # Optional Edge-TTS / cloud TTS (graceful skip when unset)
+    tts_api_key: str | None = None
+    max_duration_sec: float = MAX_DURATION_SEC
 
     # Paths
     root: Path = field(default_factory=lambda: ROOT)
@@ -120,6 +126,8 @@ class Config:
             anime_colorize_api_url=env("ANIME_COLORIZE_API_URL"),
             anime_inpaint_api_url=env("ANIME_INPAINT_API_URL"),
             freesound_api_key=env("FREESOUND_API_KEY"),
+            tts_api_key=env("TTS_API_KEY") or env("EDGE_TTS_KEY") or env("AZURE_SPEECH_KEY"),
+            max_duration_sec=env_float("ANIME_MAX_DURATION", float(MAX_DURATION_SEC)),
             cache_dir=Path(env("ANIME_CACHE_DIR", str(ROOT / ".cache"))),
             work_dir=Path(env("ANIME_WORK_DIR", str(ROOT / "work"))),
         )

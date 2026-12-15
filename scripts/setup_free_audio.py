@@ -66,13 +66,11 @@ def main(argv=None):
         bgm_m.write_text(json.dumps(MANIFEST_BGM, indent=2), encoding="utf-8")
     print(f"SFX dir: {cfg.assets_sfx}")
     print(f"BGM dir: {cfg.assets_bgm}")
-    if args.fetch:
-        from scripts.sfx_fetcher import fetch_pack
-        got = fetch_pack()
-        print(json.dumps({"fetched": got}, indent=2))
-    else:
-        print("Run with --fetch after setting FREESOUND_API_KEY to pull preview SFX.")
-        print("Or download manually from the URLs listed in the manifests.")
+    from scripts.audio_bootstrap import ensure_audio_ready
+    result = ensure_audio_ready(fetch=bool(args.fetch))
+    print(json.dumps(result, indent=2))
+    if not args.fetch:
+        print("Tip: pass --fetch with FREESOUND_API_KEY for real CC0 previews; synth fills gaps either way.")
 
 
 if __name__ == "__main__":
