@@ -10,8 +10,8 @@
     {
       "name": "anime-motion-studio",
       "source": "./",
-      "description": "Turn still images, manga pages, or a written script into anime-styled MP4 videos: Ken Burns and multi-plane parallax, manga panel sequencing with speed lines, particles, glow, style grading, and voiceover/BGM mixing. Works offline with Pillow, NumPy and FFmpeg.",
-      "version": "1.0.0",
+      "description": "Turn manga pages into real 2D anime animation (AI image-to-video, original art style kept) with synthesized sound effects and impact frames; also animates photos and written scripts. Sound effects, motion and encoding run offline with Pillow, NumPy and FFmpeg.",
+      "version": "1.1.0",
       "license": "MIT",
       "keywords": [
         "anime",
@@ -21,7 +21,9 @@
         "ken-burns",
         "parallax",
         "ffmpeg",
-        "storyboard"
+        "storyboard",
+        "sound-effects",
+        "image-to-video"
       ]
     }
   ]

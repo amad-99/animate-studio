@@ -151,6 +151,31 @@ def run(keep: bool = False, quick: bool = False, out_dir: str | None = None) -> 
     except Exception as e:  # noqa: BLE001
         check("Manga sequencer", False, f"{type(e).__name__}: {e}")
 
+    try:
+        from scripts import sfx
+        t0 = time.time()
+        x = sfx.render_track([{"type": "impact", "t": 0.2}, {"type": "slash", "t": 0.8},
+                              {"type": "explosion", "t": 1.4}], [{"type": "wind", "start": 0, "end": 3}], 3.0, 1)
+        ok = x.shape == (sfx.SR * 3, 2) and bool(np.isfinite(x).all()) and float(np.abs(x).max()) > 0.5
+        check("Sound-effects synth", ok, f"{len(sfx.SOUNDS)} sounds, {len(sfx.BEDS)} ambience beds "
+                                         f"in {time.time() - t0:.1f}s")
+    except Exception as e:  # noqa: BLE001
+        check("Sound-effects synth", False, f"{type(e).__name__}: {e}")
+
+    try:
+        from scripts.manga_fx import ImpactFX
+        base = Image.new("RGB", size, (230, 230, 230))
+        fx = ImpactFX(lambda t: base, size, [{"type": "impact", "at": 0.1}], boil=1.0)
+        frames = [fx.render(t) for t in (0.0, 0.11, 0.2, 0.5)]
+        inverted = frames[1].getpixel((size[0] // 2, size[1] // 2))[0] < 60
+        check("Impact frames + line boil", all(f.size == size for f in frames) and inverted)
+    except Exception as e:  # noqa: BLE001
+        check("Impact frames", False, f"{type(e).__name__}: {e}")
+
+    from scripts.panel_animator import api_key
+    check("fal.ai key (real 2D animation of manga panels)", True if api_key() else None,
+          "FAL_KEY set" if api_key() else "FAL_KEY not set - manga panels use the offline motion")
+
     if not ff:
         print("\nSkipping MP4 render test: FFmpeg is required.", flush=True)
         return _summary()

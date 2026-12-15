@@ -5,6 +5,7 @@ matter how long the video is. Without FFmpeg, a reduced animated GIF is written 
 """
 from __future__ import annotations
 
+import atexit
 import bisect
 import os
 import shutil
@@ -16,6 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Optional
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from scripts.atmosphere import transition
@@ -134,6 +136,8 @@ class Clip:
     transition_duration: float = 0.6
     caption: Optional[str] = None
     name: str = ""
+    sfx: list = field(default_factory=list)         # [{type, at (clip-local s), gain?, pan?}]
+    ambience: list = field(default_factory=list)    # [{type, gain?}] for the whole clip
     _td: float = field(default=0.0, repr=False)
 
 
@@ -267,25 +271,49 @@ def encode(timeline: Timeline, out_path, size, fps: int = 24,
 
 
 # ----------------------------------------------------------------------------- video clips
-class VideoFileClip:
-    """Decode an existing video (e.g. from an API hook) into a Clip-compatible renderer."""
+_TEMP_FILES: list[Path] = []
 
-    def __init__(self, path, size, fps: int, max_seconds: float = 30.0):
+
+@atexit.register
+def _cleanup_temp():
+    for p in _TEMP_FILES:
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+class VideoFileClip:
+    """Decode an existing video (e.g. an AI-animated panel) into a Clip-compatible renderer.
+
+    Frames are decoded once to a temporary raw file and memory-mapped, so many clips can be
+    used in one render without holding them all in RAM."""
+
+    def __init__(self, path, size, fps: int, max_seconds: float = 30.0, speed: float = 1.0):
+        import tempfile
         ff = find_ffmpeg()
         if not ff:
             raise RuntimeError("FFmpeg is required to read video clips")
         w, h = size
-        vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={fps}"
-        cmd = [ff, "-v", "error", "-i", str(path), "-t", str(max_seconds), "-vf", vf,
-               "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
-        data = subprocess.run(cmd, capture_output=True, check=True, timeout=600).stdout
+        vf = f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h}"
+        if abs(speed - 1.0) > 1e-3:
+            vf += f",setpts=PTS/{speed:.4f}"
+        vf += f",fps={fps}"
+        fd, raw = tempfile.mkstemp(suffix=".rgb", prefix="anime_clip_")
+        os.close(fd)
+        raw_p = Path(raw)
+        _TEMP_FILES.append(raw_p)
+        cmd = [ff, "-v", "error", "-y", "-i", str(path), "-t", str(max_seconds), "-vf", vf,
+               "-f", "rawvideo", "-pix_fmt", "rgb24", str(raw_p)]
+        subprocess.run(cmd, capture_output=True, check=True, timeout=900)
         fsz = w * h * 3
-        self.frames = [data[i:i + fsz] for i in range(0, len(data) - fsz + 1, fsz)]
-        if not self.frames:
+        count = raw_p.stat().st_size // fsz
+        if count == 0:
             raise RuntimeError(f"No frames decoded from {path}")
+        self.frames = np.memmap(raw_p, dtype=np.uint8, mode="r", shape=(count, h, w, 3))
         self.size, self.fps = (w, h), fps
-        self.duration = len(self.frames) / fps
+        self.duration = count / fps
 
     def render(self, t: float) -> Image.Image:
         i = min(len(self.frames) - 1, max(0, int(t * self.fps)))
-        return Image.frombytes("RGB", self.size, self.frames[i])
+        return Image.fromarray(np.asarray(self.frames[i]))

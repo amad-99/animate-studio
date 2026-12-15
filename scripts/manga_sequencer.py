@@ -6,9 +6,15 @@
   visual focus; tall or wide panels pan along their long axis; extreme shapes are fitted onto
   a blurred backdrop of themselves.
 * Speed lines: radial manga focus lines on high-energy panels (or always / never).
+* Planning: every panel gets a mood (calm / dynamic / action), a motion prompt for the cloud
+  animator and sound-effect cues. Plans export to JSON (+ one PNG per panel) so they can be
+  reviewed and refined, then rendered with ``--plan``.
+* Building: AI-animated clips (``scripts/panel_animator.py``) or the offline treatment, both
+  with impact frames and camera shake synced to the SFX (``scripts/manga_fx.py``).
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 from pathlib import Path
@@ -161,6 +167,30 @@ def analyze_panel(img: Image.Image):
     return focus, energy
 
 
+def panel_motion(img: Image.Image) -> dict:
+    """Action cues that survive screentone: edge energy after blurring the dot pattern away,
+    radial line coherence (focus/speed lines converge on a point) and orientation coherence
+    (parallel motion lines)."""
+    small = ImageOps.contain(img.convert("L"), (256, 256)).filter(ImageFilter.GaussianBlur(1.6))
+    g = np.asarray(small, dtype=np.float32) / 255.0
+    gy, gx = np.gradient(g)
+    m = np.hypot(gx, gy)
+    if m.max() < 1e-4:
+        return {"energy": 0.0, "radial": 0.0, "coherence": 0.0}
+    strong = m > np.percentile(m, 85)
+    h, w = g.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    wgt = m ** 2
+    cx, cy = (wgt * xx).sum() / wgt.sum(), (wgt * yy).sum() / wgt.sum()
+    rx, ry = xx - cx, yy - cy
+    cos = np.abs((gx * rx + gy * ry) / (m * np.hypot(rx, ry) + 1e-9))
+    radial = 1.0 - float(cos[strong].mean()) / 0.637          # 0 = random strokes, 1 = perfect radial
+    jxx, jxy = (gx * gx - gy * gy)[strong].sum(), (2 * gx * gy)[strong].sum()
+    coherence = float(np.hypot(jxx, jxy) / ((gx * gx + gy * gy)[strong].sum() + 1e-9))
+    energy = float((sobel(g) > 0.25).mean())
+    return {"energy": round(energy, 3), "radial": round(radial, 3), "coherence": round(coherence, 3)}
+
+
 def compose_panel(panel: Image.Image, out_size, rtl: bool = True):
     """Return (image, motion) adapted to the output aspect ratio."""
     w, h = out_size
@@ -226,28 +256,54 @@ class SpeedLines:
         return frame
 
 
-# ----------------------------------------------------------------------------- sequencing
-def build_clips(pages, size, engine: StyleEngine, rtl: bool = True, panel_duration: float | None = None,
+# ----------------------------------------------------------------------------- planning
+ACTION_SFX = [("impact", 0.34), ("heavy_impact", 0.2), ("slash", 0.2), ("punch_flurry", 0.14), ("clang", 0.12)]
+FOCUS_SFX = [("heavy_impact", 0.35), ("impact", 0.3), ("hit_sting", 0.2), ("punch_flurry", 0.15)]
+
+
+def _mood(mo: dict, sensitivity: float = 1.0) -> str:
+    """calm / dynamic / action. ``sensitivity`` > 1 calls more panels action (style dependent)."""
+    s = sensitivity
+    if mo["radial"] >= 0.3 / s or mo["coherence"] >= 0.6 / s or mo["energy"] >= 0.11 / s:
+        return "action"
+    if mo["radial"] >= 0.15 / s or mo["energy"] >= 0.05 / s:
+        return "dynamic"
+    return "calm"
+
+
+def auto_sfx(mood: str, dur: float, mo: dict, rng, avoid: str | None = None) -> list[dict]:
+    """Sound cues for a panel from its visual motion (used when no plan overrides them)."""
+    if mood == "action":
+        pool = FOCUS_SFX if mo["radial"] >= 0.3 else ACTION_SFX
+        kinds, w = zip(*[(k, wt) for k, wt in pool if k != avoid])
+        kind = str(rng.choice(kinds, p=np.array(w) / sum(w)))
+        hit = round(min(max(0.5, dur * 0.34), dur - 0.4), 2)
+        cues = [{"type": "swish", "at": round(max(0.0, hit - 0.26), 2), "gain": 0.55},
+                {"type": kind, "at": hit}]
+        if (mo["radial"] >= 0.45 or mo["energy"] >= 0.16) and kind in ("impact", "heavy_impact"):
+            cues.append({"type": "rumble", "at": round(hit + 0.1, 2), "gain": 0.45})
+        return cues
+    if mood == "dynamic":
+        return [{"type": "whoosh", "at": round(dur * 0.12, 2), "gain": 0.4}]
+    return []
+
+
+def plan_panels(pages, size, style: dict, rtl: bool = True, panel_duration: float | None = None,
                 speed_lines: str | None = None, establish: bool = False, seed: int = 0,
                 transition: str | None = None, min_area: float = 0.015, debug_dir: Path | None = None,
-                total_duration: float | None = None):
-    """Detect, order and animate every panel of every page. Returns a list of Clips.
-
-    Pass 1 plans shots (detection, focus, energy, durations); pass 2 grades and animates.
-    ``total_duration`` rescales every shot so the finished video has that length.
-    """
+                total_duration: float | None = None, animated: bool = False, sfx: bool = True) -> list[dict]:
+    """Detect, order and describe every panel. Returns JSON-friendly entries (plus a private
+    ``_page`` image). Entries carry duration, transition, mood, focus, motion prompt and SFX."""
     from scripts.renderer import log
-    st = engine.style
-    mg = st["manga"]
+    mg = style["manga"]
     hold = float(panel_duration or mg.get("panel_hold", 2.4))
     sl_mode = speed_lines or mg.get("speed_lines", "auto")
-    thr = float(mg.get("action_threshold", 0.16))
-    trans = transition or mg.get("transition", "crossfade")
-    tdur = float(st["motion"].get("transition_duration", 0.6))
-    fz = float(mg.get("focus_zoom", 1.15))
+    sens = 0.16 / max(float(mg.get("action_threshold", 0.16)), 1e-3)
+    sens = min(max(sens, 0.6), 1.4)
+    rng = np.random.default_rng(seed + 4242)
+    last_hit = None
 
-    # ---- pass 1: plan
-    plan = []      # dicts: page, box|None, dur, focus, action, transition, tdur
+    plan: list[dict] = []
     for pi, path in enumerate(pages):
         page = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
         boxes = detect_panels(page, rtl=rtl, min_area=min_area)
@@ -256,55 +312,211 @@ def build_clips(pages, size, engine: StyleEngine, rtl: bool = True, panel_durati
             debug_panels(page, boxes).save(Path(debug_dir) / f"{Path(path).stem}_panels.png")
         log(f"  page {pi + 1}/{len(pages)} ({Path(path).name}): {len(boxes)} panel(s)")
         if establish and len(boxes) > 1:
-            plan.append(dict(page=page, box=None, dur=1.8, focus=(0.5, 0.5), action=False,
-                             transition="flash" if plan else "cut", tdur=0.3, name=f"page{pi + 1}"))
+            plan.append(dict(id=f"page{pi + 1}", page=str(Path(path).resolve()), page_index=pi, box=None,
+                             establish=True, duration=1.8, transition="whip" if plan else "cut", transition_duration=0.35,
+                             mood="calm", energy=0.0, focus=[0.5, 0.5], animate=False, speed_lines=False,
+                             sfx=[{"type": "paper", "at": 0.0}] if (plan and sfx) else [],
+                             ambience=[], _page=page))
         page_area = page.width * page.height
         for bi, (x0, y0, x1, y1) in enumerate(boxes):
-            focus, energy = analyze_panel(page.crop((x0, y0, x1, y1)))
+            crop = page.crop((x0, y0, x1, y1))
+            focus, _ = analyze_panel(crop)
+            mo = panel_motion(crop)
+            mood = _mood(mo, sens)
             area = (x1 - x0) * (y1 - y0) / page_area
-            tr = "cut" if not plan else ("flash" if (bi == 0 and pi > 0 and not establish) else trans)
-            plan.append(dict(page=page, box=(x0, y0, x1, y1), dur=hold * (0.8 + min(area, 0.5) * 0.8),
-                             focus=focus, action=sl_mode == "always" or (sl_mode == "auto" and energy >= thr),
-                             transition=tr, tdur=0.4 if tr == "flash" else tdur, name=f"p{pi + 1}-{bi + 1}"))
+            dur = hold * (0.8 + min(area, 0.5) * 0.8)
+            if animated:
+                dur = min(max(dur * 1.3, 3.6), 5.0)
+            page_turn = bi == 0 and pi > 0 and not establish
+            if not plan:
+                tr, td = "cut", 0.0
+            elif page_turn:
+                tr, td = "whip", 0.35
+            elif transition:
+                tr, td = transition, 0.35
+            elif mood == "calm" and plan[-1].get("mood") == "calm":
+                tr, td = "crossfade", 0.3
+            else:
+                tr, td = "cut", 0.0
+            cues = auto_sfx(mood, dur, mo, rng, last_hit) if sfx else []
+            if mood == "action" and cues:
+                last_hit = cues[1]["type"]
+            if page_turn and sfx:
+                cues.insert(0, {"type": "paper", "at": 0.0})
+            lum = float(np.asarray(crop.convert("L").resize((64, 64))).mean()) / 255
+            amb = ([{"type": "rumble", "gain": 0.14}] if lum < 0.33 else [{"type": "wind", "gain": 0.16}]) \
+                if sfx else []
+            plan.append(dict(
+                id=f"p{pi + 1}-{bi + 1}", page=str(Path(path).resolve()), page_index=pi,
+                box=[int(x0), int(y0), int(x1), int(y1)], duration=round(dur, 2), transition=tr,
+                transition_duration=td, mood=mood, energy=mo["energy"], radial=mo["radial"],
+                focus=[round(focus[0], 3), round(focus[1], 3)], animate=True,
+                speed_lines=sl_mode == "always" or (sl_mode == "auto" and mood == "action"),
+                motion_prompt="", camera_prompt="", sfx=cues, ambience=amb, _page=page))
 
     if total_duration:
-        overlap = sum(min(p["tdur"], p["dur"] * 0.5) for p in plan[1:] if p["transition"] != "cut")
-        k = (float(total_duration) + overlap) / max(sum(p["dur"] for p in plan), 1e-6)
+        overlap = sum(min(p["transition_duration"], p["duration"] * 0.5) for p in plan[1:]
+                      if p["transition"] != "cut")
+        k = (float(total_duration) + overlap) / max(sum(p["duration"] for p in plan), 1e-6)
         for p in plan:
-            p["dur"] = max(0.6, p["dur"] * k)
+            p["duration"] = round(max(0.6, p["duration"] * k), 2)
+            for c in p["sfx"]:
+                c["at"] = round(float(c["at"]) * k, 2)
         log(f"  panel timing scaled x{k:.2f} to fit {total_duration:.1f}s")
+    return plan
 
-    # ---- pass 2: build
+
+def save_plan(plan: list[dict], path, meta: dict | None = None) -> Path:
+    """Write the plan JSON plus one PNG per panel (``<plan>_panels/``) for review and editing."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pdir = path.with_name(path.stem + "_panels")
+    pdir.mkdir(parents=True, exist_ok=True)
+    entries = []
+    for p in plan:
+        e = {k: v for k, v in p.items() if not k.startswith("_")}
+        img = p["_page"] if p["box"] is None else p["_page"].crop(tuple(p["box"]))
+        ip = pdir / f"{p['id']}.png"
+        img.save(ip)
+        e["image"] = str(ip.resolve())
+        entries.append(e)
+    doc = {"version": 1, **(meta or {}), "panels": entries}
+    path.write_text(json.dumps(doc, indent=2, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def load_plan(path) -> tuple[list[dict], dict]:
+    path = Path(path)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    pages: dict[str, Image.Image] = {}
+    plan = []
+    for i, e in enumerate(doc.get("panels", [])):
+        e = dict(e)
+        e.setdefault("id", f"panel{i + 1}")
+        e.setdefault("duration", 3.0)
+        e.setdefault("transition", "cut" if i == 0 else "crossfade")
+        e.setdefault("transition_duration", 0.3)
+        e.setdefault("mood", "calm")
+        e.setdefault("focus", [0.5, 0.45])
+        e.setdefault("animate", True)
+        e.setdefault("speed_lines", e["mood"] == "action")
+        e.setdefault("sfx", [])
+        e.setdefault("ambience", [])
+        src = e.get("page")
+        if src and not Path(src).is_absolute():
+            src = str((path.parent / src).resolve())
+        if src and Path(src).is_file():
+            if src not in pages:
+                pages[src] = ImageOps.exif_transpose(Image.open(src)).convert("RGB")
+            e["_page"] = pages[src]
+        elif e.get("image") and Path(e["image"]).is_file():
+            e["_page"] = ImageOps.exif_transpose(Image.open(e["image"])).convert("RGB")
+            e["box"] = None
+        else:
+            raise FileNotFoundError(f"Plan panel '{e['id']}': page/image not found ({src or e.get('image')})")
+        if e.get("box") is not None:
+            e["box"] = [int(v) for v in e["box"]]
+        e["sfx"] = [c if isinstance(c, dict) else {"type": str(c), "at": 0.0} for c in e["sfx"]]
+        e["ambience"] = [a if isinstance(a, dict) else {"type": str(a)} for a in e["ambience"]]
+        plan.append(e)
+    if not plan:
+        raise ValueError(f"Plan {path} has no panels")
+    meta = {k: v for k, v in doc.items() if k != "panels"}
+    return plan, meta
+
+
+def _panel_image(p: dict) -> Image.Image:
+    return p["_page"] if p.get("box") is None else p["_page"].crop(tuple(p["box"]))
+
+
+# ----------------------------------------------------------------------------- building
+def build_clips(plan: list[dict], size, engine: StyleEngine, fps: int = 24, rtl: bool = True, seed: int = 0,
+                animator=None, boil: float = 1.0, fx_intensity: float = 1.0, max_cost: float | None = None):
+    """Turn a plan into Clips. Panels go through the cloud animator when one is given (cached,
+    parallel); anything not animated gets the offline treatment: camera move, speed lines and
+    hand-drawn line boil. Every clip gets impact frames / shake synced to its SFX cues.
+
+    Returns (clips, stats)."""
+    from scripts.manga_fx import ImpactFX
+    from scripts.renderer import VideoFileClip, log
+    st = engine.style
+    fz = float(st["manga"].get("focus_zoom", 1.15))
+    stats = {"animated": 0, "offline": 0, "failed": 0}
+
+    videos: dict[str, Path | None] = {}
+    if animator is not None:
+        from scripts.panel_animator import AnimJob, build_prompt, is_color, prepare_input
+        jobs = []
+        for n, p in enumerate(plan):
+            if p.get("animate", True) and not p.get("establish"):
+                panel = _panel_image(p)
+                img = prepare_input(panel, size, tuple(p.get("focus", (0.5, 0.5))))
+                prompt = build_prompt(p, is_color(panel), animator.color_mode)
+                jobs.append(AnimJob(p["id"], img, prompt, max(5.0, math.ceil(float(p["duration"]))), seed + n))
+        if jobs:
+            est = animator.estimate(jobs)
+            stats["estimated_cost_usd"] = est
+            log(f"  cloud animation: {len(jobs)} panel(s), about ${est:.2f} for uncached clips")
+            if max_cost is not None and est > max_cost:
+                raise ValueError(f"Estimated animation cost ${est:.2f} is above --max-cost ${max_cost:.2f}. "
+                                 f"Raise --max-cost, use a cheaper --anim-model, or render fewer panels.")
+            videos = animator.animate(jobs)
+
     clips: list[Clip] = []
     for n, p in enumerate(plan):
-        dur = p["dur"]
-        if p["box"] is None:                       # establishing shot of the whole page
-            src, _ = compose_panel(p["page"], size, rtl)
-            src = engine.grade(prepare_source(src, size, 1.1))
-            kb = KenBurns(src, size, dur, "static", st, seed + n, parallax=0.0)
-            clips.append(Clip(dur, kb.render, p["transition"], p["tdur"], name=p["name"]))
-            continue
-        panel = p["page"].crop(p["box"])
-        focus, action = p["focus"], p["action"]
-        src, motion = compose_panel(panel, size, rtl)
-        if src is not panel:
-            focus = (0.5, 0.5)
-        src = engine.grade(prepare_source(src, size, fz + 0.05))
-        path_ = None
-        if motion == "zoom-in":
-            path_ = CameraPath(1.0, fz, 0.5, 0.5, focus[0], focus[1], 0.0,
-                               "ease_out" if action else st["motion"].get("ease", "ease_in_out"),
-                               max(float(st["motion"].get("shake", 0)), 0.0025 if action else 0.0), motion)
-        kb = KenBurns(src, size, dur, motion, st, seed + n, focus=focus, parallax=0.0, path=path_)
-        render = kb.render
-        if action:
-            lum = float(np.asarray(panel.convert("L")).mean()) / 255
-            sl = SpeedLines(size, (0.5 + (focus[0] - 0.5) * 0.4, 0.5 + (focus[1] - 0.5) * 0.4),
-                            dark=lum > 0.45, seed=seed + n)
+        dur = float(p["duration"])
+        cues = [dict(c) for c in p.get("sfx", [])]
+        vid = videos.get(p["id"])
+        render = None
+        if vid:
+            try:
+                vc = VideoFileClip(vid, size, fps, max_seconds=dur + 1.0)
+                dur = min(dur, vc.duration)
+                render = vc.render
+                stats["animated"] += 1
+            except Exception as e:  # noqa: BLE001
+                log(f"  [warn] could not decode animated clip for {p['id']}: {e}")
+        elif p["id"] in videos:
+            stats["failed"] += 1
+        boil_amt = 0.0
+        if render is None:
+            render = _offline_render(p, size, engine, rtl, seed + n, dur, fz)
+            boil_amt = boil
+            stats["offline"] += 1
+        for c in cues:
+            c["at"] = min(max(0.0, float(c.get("at", 0.0))), max(0.0, dur - 0.1))
+        fx = ImpactFX(render, size, cues, seed=seed + n, boil=boil_amt, intensity=fx_intensity)
+        clips.append(Clip(dur, fx.render, p.get("transition", "cut"), float(p.get("transition_duration", 0.3)),
+                          name=p["id"], sfx=cues, ambience=list(p.get("ambience", []))))
+    return clips, stats
 
-            def render(t, _kb=kb, _sl=sl, _d=dur):
-                k = float(smoothstep(0.0, 0.35, t)) * (1 - 0.6 * float(smoothstep(_d * 0.6, _d, t)))
-                return _sl.render(_kb.render(t), t, k * 0.85)
 
-        clips.append(Clip(dur, render, p["transition"], p["tdur"], name=p["name"]))
-    return clips
+def _offline_render(p: dict, size, engine: StyleEngine, rtl: bool, seed: int, dur: float, fz: float):
+    st = engine.style
+    if p.get("establish"):
+        src, _ = compose_panel(p["_page"], size, rtl)
+        src = engine.grade(prepare_source(src, size, 1.1))
+        return KenBurns(src, size, dur, "static", st, seed, parallax=0.0).render
+    panel = _panel_image(p)
+    focus = tuple(p.get("focus", (0.5, 0.45)))
+    action = p.get("mood") == "action"
+    src, motion = compose_panel(panel, size, rtl)
+    if src is not panel:
+        focus = (0.5, 0.5)
+    src = engine.grade(prepare_source(src, size, fz + 0.05))
+    path_ = None
+    if motion == "zoom-in":
+        path_ = CameraPath(1.0, fz, 0.5, 0.5, focus[0], focus[1], 0.0,
+                           "ease_out" if action else st["motion"].get("ease", "ease_in_out"),
+                           max(float(st["motion"].get("shake", 0)), 0.0025 if action else 0.0), motion)
+    kb = KenBurns(src, size, dur, motion, st, seed, focus=focus, parallax=0.0, path=path_)
+    if not p.get("speed_lines"):
+        return kb.render
+    lum = float(np.asarray(panel.convert("L")).mean()) / 255
+    sl = SpeedLines(size, (0.5 + (focus[0] - 0.5) * 0.4, 0.5 + (focus[1] - 0.5) * 0.4), dark=lum > 0.45, seed=seed)
+
+    def render(t, _kb=kb, _sl=sl, _d=dur):
+        k = float(smoothstep(0.0, 0.35, t)) * (1 - 0.6 * float(smoothstep(_d * 0.6, _d, t)))
+        return _sl.render(_kb.render(t), t, k * 0.85)
+    return render
+

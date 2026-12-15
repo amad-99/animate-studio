@@ -3,3 +3,6 @@ numpy>=1.21
 # FFmpeg is also required for MP4 output. Install it system-wide (see README), or
 # uncomment the next line to get a bundled FFmpeg binary through pip:
 # imageio-ffmpeg>=0.4.9
+# Optional, for real manga animation on fal.ai: uploads panels through fal's CDN
+# (without it, panels are sent inline, which also works):
+# fal-client>=0.5

@@ -1,12 +1,13 @@
 ---
 name: anime-animator
-description: Turn a photo, manga panels/pages, or a short text script into an anime-styled MP4 video (Ken Burns and 2.5-D parallax, manga panel focus/pan/zoom with speed lines, particles, glow, cel/painterly/dramatic grading, voiceover + ducked BGM). Use when the user asks to animate an image or artwork, bring a manga page or comic panels to life, make an anime-style clip, AMV-style edit, or a multi-scene anime video from a prompt or script.
+description: Turn a photo, manga panels/pages, or a short text script into an anime-styled MP4 video. Manga panels get real AI 2D animation (fal.ai image-to-video, original art style kept) with synthesized sound effects and impact frames; photos get Ken Burns and 2.5-D parallax; scripts become painted multi-scene clips with ambience. Use when the user asks to animate an image or artwork, bring a manga page or comic panels to life, make an anime-style clip, AMV-style edit, or a multi-scene anime video from a prompt or script.
 ---
 
 # Anime Animator
 
-Everything runs locally through one CLI, `${CLAUDE_PLUGIN_ROOT}/scripts/cli.py` (Python 3 with Pillow
-and NumPy, and FFmpeg for MP4). No network access is needed. External APIs are opt-in only.
+Everything runs through one CLI, `${CLAUDE_PLUGIN_ROOT}/scripts/cli.py` (Python 3 with Pillow and NumPy,
+and FFmpeg for MP4). Only real manga animation uses the network (fal.ai, when the user has set `FAL_KEY`).
+Everything else, including all sound effects, is generated locally.
 
 ## 0. Before the first render
 
@@ -26,7 +27,7 @@ and NumPy, and FFmpeg for MP4). No network access is needed. External APIs are o
 | The user gives… | Mode | Key options |
 |---|---|---|
 | One or more photos / illustrations | `--mode photo` | `--motion`, `--focus x,y`, `--caption` (repeat per image) |
-| Manga pages, a folder of pages, or cropped panels | `--mode manga` | `--ltr`, `--speed-lines`, `--establish`, `--debug-panels` |
+| Manga pages, a folder of pages, or cropped panels | `--mode manga` | `--plan-out` / `--plan`, `--anim-model`, `--ltr`, `--color-mode` |
 | A prompt, story idea, or script (text or JSON) | `--mode script` | `--storyboard-only`, `--use-api`, `--fit-voiceover` |
 
 Shared options: `--style`, `--duration` (target total seconds), `--fps`, `--voiceover`, `--bgm`,
@@ -56,23 +57,92 @@ PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --mode photo --input "photo.jpg" --sty
 - `--parallax 0` gives flat motion. Use it for text-heavy images or flat graphics where warping looks wrong.
 - `--duration` is the total length. With several images it is split evenly, and each image defaults to 8 s.
 
-## 3. Mode (b): manga
+## 3. Mode (b): manga (real 2D animation + sound effects)
 
-Detects panels with a gutter-aware XY-cut, orders them right-to-left by default (`--ltr` for Western comics),
-smart-crops each panel to the frame and animates it:
-- Panels close to the frame shape get a focus zoom toward the busiest region (faces, action).
-- Tall panels pan downward, and wide panels pan in reading direction.
-- Extreme shapes are fitted onto a blurred backdrop of themselves.
-- High-energy panels get animated radial speed lines (`--speed-lines auto|always|never`).
-- New pages enter with a flash cut. `--establish` shows each whole page first.
+Manga mode turns every panel into an animated anime shot with synchronized sound effects:
+- **Real animation (cloud):** with `FAL_KEY` set, each panel is sent to an image-to-video model on fal.ai
+  that keeps the original art style (black-and-white stays black-and-white unless `--color-mode anime`).
+  Clips are cached in `outputs/.anim_cache/`, so re-renders and tweaks never pay twice.
+- **Offline fallback:** without a key, panels get camera moves, speed lines and hand-drawn line boil.
+  Always tell the user this is *not* real animation and that a fal.ai key unlocks it.
+- **Sound effects, no voices, no music:** punches, slashes, explosions, rumbles, wind, rain and more are
+  synthesized offline and placed per panel. Impact frames (inverted flash, camera punch, shake) are synced to
+  every hit. Music is only added if the user passes `--bgm`.
+- Panels are detected and ordered right-to-left (`--ltr` for Western comics). Page turns get a paper-flip whip.
 
+### Setting up real animation (once)
+If `"animation": "offline"` appears in the summary, tell the user:
+1. Create a key at https://fal.ai/dashboard/keys and add credit (pay-per-second, about $0.40 per 5 s panel
+   with the default `h3max`).
+2. Set it for the session: PowerShell `$env:FAL_KEY="..."`, bash `export FAL_KEY=...`
+   (or permanently with `setx FAL_KEY "..."` on Windows, then open a new terminal).
+3. Optional: `PY -m pip install fal-client` uploads panels via fal's CDN instead of inline data.
+
+Models (`--anim-model`): `h3max` (default, fast, $0.08/s), `h3max-draft` (480p, $0.05/s), `flux3max`
+(best quality, $0.17/s), `kling4` (strong anime motion, $0.157/s), `wan3` ($0.10/s), `hailuo23`,
+`seedance25` (expensive). `--max-cost` (default $10) aborts before spending more than that.
+
+### The workflow: always plan first, look at every panel, then render
+1. **Plan** (free, no API calls):
+   `PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --mode manga --input "chapter1/" --plan-out "outputs/ch1_plan.json"`
+   The JSON summary gives `panels_dir`, the panel count and `estimated_cost_usd`.
+2. **Look at every panel PNG** in `panels_dir` (Read each image). For each panel entry in the plan JSON, edit:
+   - `motion_prompt`: one or two concrete sentences describing what moves in *this* panel. Name the subject,
+     the action and secondary motion. Good: "the swordsman lunges forward and slashes diagonally, his coat
+     whips behind him, sparks fly off the blade". Bad: "make it move".
+     Calm panels need motion too: breathing, blinking, hair in the wind, drifting clouds, flickering light.
+   - `camera_prompt` (optional): "slow push-in on her eyes", "camera shakes on impact", "pan up the tower".
+   - `sfx`: list of `{"type": ..., "at": seconds into the panel, "gain": 0..1.5}`. Read the onomatopoeia
+     drawn in the panel (table below) and what is happening. Put a `swish` about 0.25 s before a hit.
+   - `ambience`: list of bed names for the panel's environment (continuous across panels of the same type).
+   - `duration` (3–6 s for animated panels), `transition` (`cut` for action, `crossfade` between calm panels,
+     `whip` on page turns), `animate: false` for panels that are only text or blank.
+   - `mood`: `calm` / `dynamic` / `action` (only used for the default prompt and offline speed lines).
+3. **Render** from the plan:
+   `PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --plan "outputs/ch1_plan.json" --output "outputs/ch1.mp4"`
+   Tell the user the estimated cost before rendering with a key for the first time. For a quick check, add
+   `--anim-model h3max-draft --preview`.
+
+### Sound-effect names
+One-shots: `impact` (punch/kick), `heavy_impact`, `hit_sting` (the dramatic anime "DON!"), `punch_flurry`,
+`slash` (blade cut), `clang` (sword clash / metal), `swish` (fast swing), `whoosh` (movement past camera),
+`dash`, `explosion`, `rumble` (menacing "gogogo", ~4 s), `thunder`, `electric`, `charge` (power-up),
+`magic`, `sparkle`, `riser` (tension build), `heartbeat`, `footsteps`, `body_fall`, `stomp`, `gunshot`,
+`glass`, `splash`, `paper`.
+Ambience beds: `wind`, `rain`, `fire`, `crickets` (night), `birds` (day), `city`, `waves`, `rumble`,
+`dark_drone` (tense), `room` (quiet interior).
+
+| Onomatopoeia on the page | Sound |
+|---|---|
+| ドン / DON, ドーン | `hit_sting` |
+| ゴゴゴ / GOGOGO, ズズズ | `rumble` |
+| バキ / ボキ / BAKI, ドカ, ガッ | `impact` (or `heavy_impact` for big hits) |
+| ドゴォ / ドカン / BOOM | `explosion` or `heavy_impact` |
+| シュッ / ヒュン / SHU, ビュッ | `swish` |
+| ザッ / ダッ (run, dash) | `dash` / `footsteps` |
+| ズバッ / ザシュ / SLASH | `slash` |
+| キン / ガキン / KIN, CLANG | `clang` |
+| ゴロゴロ / ピシャ (thunder) | `thunder` |
+| ザーザー (rain) | ambience `rain` |
+| ドキドキ / ドクン | `heartbeat` |
+| バチバチ / ビリビリ | `electric` |
+| ゴォォ (fire, wind, aura) | ambience `fire` / `wind`, or `charge` for an aura |
+| キラキラ / ピカッ | `sparkle` / `magic` |
+| パリン / ガシャン | `glass` |
+| バシャ / ザブン | `splash` |
+| バン / パン (gun) | `gunshot` |
+| ドサッ (falling body) | `body_fall` |
+
+Quick one-shot render without planning (automatic prompts and SFX from panel analysis):
 ```
 PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --mode manga --input "chapter1/" --style shonen-dramatic --output "outputs/ch1.mp4"
-PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --mode manga --input "p1.png" "p2.png" --ltr --duration 30 --debug-panels
 ```
-If the panel count in the JSON summary looks wrong, rerun with `--debug-panels` and inspect the annotated
-pages in `<output>_panels/`. Then adjust `--min-panel` (raise it to drop fragments), or pass pre-cropped panels
-as separate inputs. Each one is then treated as a single panel.
+Other flags: `--animate off` (force offline), `--animate cloud` (fail if no key), `--color-mode anime`,
+`--fx-intensity 0..2` (impact frames and shake), `--boil 0` (no line boil), `--no-sfx`, `--sfx-volume`,
+`--speed-lines auto|always|never`, `--establish`, `--duration` (total length).
+
+If the panel count looks wrong, rerun with `--debug-panels` and inspect `<output>_panels/`. Adjust
+`--min-panel` (raise it to drop fragments), or pass pre-cropped panels as separate inputs.
 
 ## 4. Mode (c): script
 
@@ -106,6 +176,9 @@ On any failure it falls back to the offline painter. Never send the user's conte
 configure.
 
 ## 5. Audio
+- Manga and script modes get synthesized sound effects and ambience automatically (no speech, no music).
+  `--no-sfx` turns them off, `--sfx-volume` sets their level.
+- Do not add background music unless the user asks for it.
 - `--voiceover narration.wav` keeps the voice clear. It is padded to the video length.
 - `--bgm music.mp3` loops, fades in and out, sits low (`--bgm-volume`, default 0.22) and ducks under the voice.
 - In script mode, `--fit-voiceover` stretches the scenes to the narration length.
@@ -116,6 +189,8 @@ configure.
    `{"output": ".../file.mp4", "duration": 8.0, "size": [1280, 720], "fps": 24, "style": "...", ...}`.
    An `"error"` key means it failed: read the message, fix the inputs or flags, and retry.
 3. Tell the user the output path, length and resolution. For script mode, also give the storyboard image path.
+   For manga mode, say whether panels were AI-animated (`"animation": "cloud"`, with `estimated_cost_usd`) or
+   offline, and mention any `failed_panels`.
 4. Offer next tweaks: another style, `--seed` for a different variation, a camera move, `--aspect 9:16` for shorts.
 
 Outputs default to `./outputs/` in the user's current project, never inside `${CLAUDE_PLUGIN_ROOT}`.

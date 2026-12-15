@@ -1,17 +1,20 @@
 # Anime Motion Studio
 
-A Claude Code plugin (`anime-motion-studio`) that turns **photos**, **manga pages** or a **text script** into
-anime-styled MP4 videos. It runs fully offline with Python, Pillow, NumPy and FFmpeg. Optional hooks can call
-external image or video generation APIs when you configure them.
+A Claude Code plugin (`anime-motion-studio`) that turns **manga pages**, **photos** or a **text script** into
+anime MP4 videos. Manga panels get **real 2D animation** from an AI image-to-video model (fal.ai) that keeps the
+original art style, plus **synthesized sound effects** (hits, slashes, explosions, rumbles, wind, rain; no voices,
+no music) with impact frames synced to every hit. Everything except the AI animation runs offline with Python,
+Pillow, NumPy and FFmpeg.
 
 | Mode | Input | What you get |
 |---|---|---|
+| **manga** | pages, a folder of pages, or panels | Panel detection and reading order, AI animation of every panel (cached, parallel, cost-capped), per-panel sound effects and ambience, impact frames, camera shake, page-turn whips. Offline fallback: camera moves, speed lines, hand-drawn line boil |
 | **photo** | one or more images | Eased Ken Burns zoom/pan/drift with 2.5-D parallax (background, midground and foreground bands), particles, light rays, style grading |
-| **manga** | pages, a folder of pages, or panels | Automatic panel detection, right-to-left or left-to-right ordering, smart crop, focus zoom, pans, procedural speed lines, flash cut on each page turn |
-| **script** | JSON or text script, or an inline prompt | Storyboard (JSON + contact sheet), offline cel-shaded scene paintings with true multi-plane parallax, weather particles, captions, transitions |
+| **script** | JSON or text script, or an inline prompt | Storyboard (JSON + contact sheet), offline cel-shaded scene paintings with true multi-plane parallax, weather particles, ambience sound, captions, transitions |
 
 All modes share the style engine, the atmosphere effects (dust, petals, embers, rain, snow and fireflies,
-plus glow, vignette, grain and transitions), H.264/yuv420p/faststart encoding, and voiceover + ducked BGM mixing.
+plus glow, vignette, grain and transitions), H.264/yuv420p/faststart encoding, and the audio mixer
+(sound effects, optional voiceover and optional ducked music, loudness-normalized).
 
 ---
 
@@ -125,16 +128,58 @@ panoramas and tall images, and otherwise picks zoom, parallax or drift. `--paral
 ### (b) Manga mode
 
 ```bash
+# one shot: automatic prompts and sound effects from panel analysis
 python scripts/cli.py --mode manga --input chapter01/ --style shonen-dramatic --output outputs/ch01.mp4
-python scripts/cli.py --mode manga --input page1.png page2.png --ltr --speed-lines never --duration 40
-python scripts/cli.py --mode manga --input page.png --debug-panels --establish
+
+# best results: plan, refine each panel's motion prompt and SFX, then render
+python scripts/cli.py --mode manga --input chapter01/ --plan-out outputs/ch01_plan.json
+python scripts/cli.py --plan outputs/ch01_plan.json --output outputs/ch01.mp4
+
+python scripts/cli.py --mode manga --input page.png --anim-model flux3max --color-mode anime
+python scripts/cli.py --mode manga --input page1.png page2.png --ltr --animate off --debug-panels
 ```
 
+- Every panel is classified as calm, dynamic or action (focus/speed-line detection and edge energy that
+  ignores screentone). That drives the default motion prompt, the sound effects and the cut style.
+- With `FAL_KEY` set, each panel is framed to the output aspect, upscaled and animated by an image-to-video
+  model (see [Real 2D animation](#real-2d-animation)). Without a key, panels get camera moves, speed lines
+  and line boil. The JSON summary says which one happened (`"animation": "cloud" | "offline"`).
+- Impact frames (inverted flash, white flash, zoom punch, decaying shake) fire on every hit sound, on AI
+  clips and offline clips alike. `--fx-intensity 0..2` scales them; `--boil 0` disables line boil.
 - Reading order is right-to-left by default. Pass `--ltr` for Western comics.
-- Panels close to the frame shape get a focus zoom. Tall panels pan down, wide panels pan in reading
-  direction, and extreme shapes are fitted on a blurred backdrop.
-- `--speed-lines auto` adds speed lines to high-energy panels.
 - `--debug-panels` saves annotated pages to `<output>_panels/`. Tune detection with `--min-panel`.
+
+**Panel plans.** `--plan-out plan.json` writes one entry per panel plus a PNG of each panel in
+`plan_panels/`, without calling any API. Edit an entry's `motion_prompt` (what moves in this panel),
+`camera_prompt`, `sfx` (`[{"type": "slash", "at": 1.2, "gain": 0.9}]`), `ambience` (`["rain"]`),
+`duration`, `transition` or `animate`, then render it with `--plan plan.json`. The Claude skill does this
+automatically: it looks at every panel and reads the onomatopoeia to choose the motion and the sounds.
+
+## Real 2D animation
+
+Manga panels are animated by image-to-video models on [fal.ai](https://fal.ai). It is pay per second of
+video, and nothing is sent unless a key is set.
+
+1. Create a key at <https://fal.ai/dashboard/keys> and add credit.
+2. Set `FAL_KEY` (PowerShell `$env:FAL_KEY="..."`, bash `export FAL_KEY=...`, or `setx FAL_KEY "..."` on
+   Windows for new terminals).
+3. Optional: `python -m pip install fal-client` uploads panels through fal's CDN instead of inline data.
+
+| `--anim-model` | Model | List price |
+|---|---|---|
+| `h3max` (default) | MiniMax H3 Max, 768p, fast | $0.08 / s |
+| `h3max-draft` | MiniMax H3 Max, 480p | $0.05 / s |
+| `flux3max` | FLUX 3 Max, 720p, top quality | $0.17 / s |
+| `kling4` | Kling 4.0, 720p | $0.157 / s |
+| `wan3` | Wan 3.0, 720p | $0.10 / s |
+| `hailuo23` | Hailuo 2.3, 768p | ~$0.05 / s |
+| `seedance25` | Seedance 2.5, 720p | ~$0.47 / s |
+
+Any other fal model id also works (`--anim-model owner/app/image-to-video`). Panels are requested as 5 s
+clips, so a page of 6 panels costs about $2.40 with `h3max`. Generated clips are cached in
+`outputs/.anim_cache/`, so re-renders, re-timing and sound changes are free. `--max-cost` (default $10) stops
+before an expensive run, and `--anim-workers` sets how many panels render in parallel.
+Prices are estimates from fal's list prices; check your fal dashboard for actual charges.
 
 ### (c) Script mode
 
@@ -169,9 +214,17 @@ Scene 2: Sunset over the ocean, the camera pans right [transition: fade]
 
 ### Audio
 
-`--voiceover` is resampled, high-passed and padded to the video length. `--bgm` loops, fades in and out, and is
-ducked under the voice with `sidechaincompress`. The video stream is copied untouched and the audio is encoded
-as AAC at 192 kbps.
+**Sound effects** are synthesized offline by `scripts/sfx.py`, with no samples, speech or music. One-shots:
+`impact`, `heavy_impact`, `hit_sting` (the anime "DON!"), `punch_flurry`, `slash`, `clang`, `swish`, `whoosh`,
+`dash`, `explosion`, `rumble`, `thunder`, `electric`, `charge`, `magic`, `sparkle`, `riser`, `heartbeat`,
+`footsteps`, `body_fall`, `stomp`, `gunshot`, `glass`, `splash`, `paper`. Ambience beds: `wind`, `rain`, `fire`,
+`crickets`, `birds`, `city`, `waves`, `rumble`, `dark_drone`, `room`. Manga panels get cues from their mood
+or from the plan. Script scenes get ambience from their setting and weather. The bus is compressed and limited,
+and the final mix is loudness-normalized to -16 LUFS. `--no-sfx` disables it, `--sfx-volume` scales it.
+
+`--voiceover` is resampled, high-passed and padded to the video length. `--bgm` (never added automatically)
+loops, fades in and out, and is ducked under the effects and voice with `sidechaincompress`. The video stream
+is copied untouched and the audio is encoded as AAC at 192 kbps.
 
 ---
 
@@ -247,11 +300,14 @@ styles/*.json                   cel-classic, ghibli-painterly, shonen-dramatic p
 scripts/cli.py                  unified CLI
 scripts/style_engine.py         grading, ink edges, cel posterize, halftone, rim, bloom, vignette, grain
 scripts/ken_burns.py            camera paths, easing, band parallax (single image) and layered parallax
-scripts/manga_sequencer.py      panel detection/ordering, smart crop, focus zoom, speed lines
+scripts/manga_sequencer.py      panel detection/ordering, mood analysis, panel plans, clip assembly
+scripts/panel_animator.py       fal.ai image-to-video client: prompts, framing, cache, cost estimate
+scripts/manga_fx.py             impact frames, camera shake and line boil synced to SFX cues
+scripts/sfx.py                  procedural sound effects + ambience beds, timeline render, mastering
 scripts/atmosphere.py           particles, light rays, glow, transitions
 scripts/script_storyboard.py    script parsing, storyboard export, offline scene painter
-scripts/api_hooks.py            optional external image/video hooks with offline fallback
-scripts/audio_mixer.py          voiceover + ducked BGM mixing
+scripts/api_hooks.py            optional external image/video hooks for script mode
+scripts/audio_mixer.py          SFX + voiceover + ducked BGM mixing, loudness normalization
 scripts/renderer.py             timeline, captions, FFmpeg H.264 piping (GIF fallback)
 scripts/self_test.py            dependency checks + sample render
 examples/sample_script.json     five-scene example script
@@ -263,6 +319,9 @@ examples/sample_script.json     five-scene example script
 - **New transition:** add a branch to `atmosphere.transition()` and its name to `TRANSITIONS`.
 - **New camera move:** add a case to `ken_burns.plan_camera()` and its name to `MOTIONS`.
 - **New painted setting:** add keywords to `_KW["setting"]` and a branch in `script_storyboard.paint_scene()`.
+- **New sound effect:** write a function returning a stereo array in `sfx.py` and register it in `SOUNDS`
+  (add it to `IMPACT_KINDS` if it should trigger an impact frame). New ambience: a branch in `_bed_segment`.
+- **New animation model:** add a `ModelPreset` to `PRESETS` in `panel_animator.py`.
 
 ## License
 

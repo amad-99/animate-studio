@@ -104,20 +104,29 @@ def deliver(clips, args, size, fps, engine: StyleEngine, extra: dict | None = No
         img = engine.finish(img, i)
         return captions.draw(img, t) if captions else img
 
-    has_audio = bool(args.voiceover or args.bgm)
+    t0 = time.time()
+    sfx_wav = None
+    n_cues = sum(len(c.sfx) for c in clips)
+    if not args.no_sfx and find_ffmpeg() and any(c.sfx or c.ambience for c in clips):
+        from scripts.sfx import render_for_timeline
+        log(f"Synthesizing sound effects ({n_cues} cue(s)) ...")
+        sfx_wav = render_for_timeline(tl, out.with_name(out.stem + ".sfx.wav"), args.seed)
+    has_audio = bool(args.voiceover or args.bgm or sfx_wav)
     target = out.with_name(out.stem + ".silent.mp4") if has_audio and find_ffmpeg() else out
     log(f"Rendering {tl.total:.1f}s @ {size[0]}x{size[1]} {fps}fps, style '{engine.name}', {len(clips)} clip(s)")
-    t0 = time.time()
     written = encode(tl, target, size, fps, post, crf=args.crf)
     if has_audio and written.suffix == ".mp4":
         from scripts.audio_mixer import mix_audio
         log("Mixing audio ...")
-        mix_audio(written, out, args.voiceover, args.bgm, tl.total, args.bgm_volume, duck=not args.no_duck)
+        mix_audio(written, out, args.voiceover, args.bgm, tl.total, args.bgm_volume, duck=not args.no_duck,
+                  sfx=sfx_wav, sfx_volume=args.sfx_volume)
         written.unlink(missing_ok=True)
         written = out
+    if sfx_wav:
+        sfx_wav.unlink(missing_ok=True)
     summary = {"output": str(written.resolve()), "mode": args.mode, "duration": round(tl.total, 2),
                "size": list(size), "fps": fps, "style": engine.name, "clips": len(clips),
-               "seconds_to_render": round(time.time() - t0, 1)}
+               "sfx_cues": n_cues if sfx_wav else 0, "seconds_to_render": round(time.time() - t0, 1)}
     if written.suffix != ".mp4":
         summary["warning"] = "FFmpeg not found: wrote a GIF preview instead of MP4 (see README)."
     summary.update(extra or {})
@@ -153,29 +162,92 @@ def run_photo(args):
 
 # ----------------------------------------------------------------------------- mode (b): manga
 def run_manga(args):
-    from scripts.manga_sequencer import build_clips, collect_pages
-    style = load_style(args.style)
+    from scripts import panel_animator as pa
+    from scripts.manga_sequencer import build_clips, collect_pages, load_plan, plan_panels, save_plan
+    meta = {}
+    plan = None
+    if args.plan:
+        plan, meta = load_plan(args.plan)
+    style = load_style(args.style or meta.get("style"))
     engine = StyleEngine(style, args.seed)
     size, fps = resolve_size(args, style)
-    pages = collect_pages(args.input)
     out = output_path(args)
     args.output = str(out)
+
+    key = pa.api_key()
+    if args.animate == "cloud" and not key:
+        raise ValueError("--animate cloud needs a fal.ai key: set FAL_KEY (https://fal.ai/dashboard/keys)")
+    use_cloud = args.animate == "cloud" or (args.animate == "auto" and bool(key))
+    rtl = not (args.ltr or meta.get("ltr", False))
+
     debug_dir = out.parent / (out.stem + "_panels") if args.debug_panels else None
-    clips = build_clips(pages, size, engine, rtl=not args.ltr, panel_duration=args.panel_duration,
-                        speed_lines=args.speed_lines, establish=args.establish, seed=args.seed,
-                        transition=args.transition, min_area=args.min_panel, debug_dir=debug_dir,
-                        total_duration=args.duration)
+    if plan is None:
+        pages = collect_pages(args.input)
+        plan = plan_panels(pages, size, style, rtl=rtl, panel_duration=args.panel_duration,
+                           speed_lines=args.speed_lines, establish=args.establish, seed=args.seed,
+                           transition=args.transition, min_area=args.min_panel, debug_dir=debug_dir,
+                           total_duration=args.duration, animated=use_cloud or bool(args.plan_out),
+                           sfx=not args.no_sfx)
+    n_pages = len({p.get("page") or p.get("image") for p in plan})
+
+    if args.plan_out:
+        preset = pa.resolve_model(args.anim_model)
+        n_anim = sum(1 for p in plan if p.get("animate", True) and not p.get("establish"))
+        est = round(sum(max(5.0, float(p["duration"])) for p in plan
+                        if p.get("animate", True) and not p.get("establish")) * preset.price_per_s, 2)
+        path = save_plan(plan, args.plan_out, {"style": style["name"], "ltr": not rtl, "model": preset.model_id})
+        summary = {"plan": str(path.resolve()), "panels_dir": str(path.with_name(path.stem + "_panels").resolve()),
+                   "pages": n_pages, "panels": len(plan), "animatable_panels": n_anim,
+                   "animation_model": preset.label or preset.model_id, "estimated_cost_usd": est,
+                   "fal_key_set": bool(key)}
+        log(f"Plan written: {path}  ({len(plan)} panels, about ${est:.2f} to animate with {preset.model_id})")
+        print(json.dumps(summary))
+        return summary
+
+    animator = None
+    if use_cloud:
+        animator = pa.PanelAnimator(args.anim_model, out.parent / ".anim_cache", args.anim_workers, args.color_mode)
+    clips, stats = build_clips(plan, size, engine, fps=fps, rtl=rtl, seed=args.seed, animator=animator,
+                               boil=args.boil, fx_intensity=args.fx_intensity, max_cost=args.max_cost)
     if args.particles not in ("auto", "none"):   # manga stays clean unless particles are requested
         kind, density = style_particles(args, style)
         for i, c in enumerate(clips):
             c.render = with_effects(c.render, size, kind, density, args.seed + i)
-    extra = {"pages": len(pages), "panels": len(clips)}
+    extra = {"pages": n_pages, "panels": len(clips), "animation": "cloud" if animator else "offline",
+             "animated_panels": stats["animated"], "offline_panels": stats["offline"]}
+    if animator:
+        extra["animation_model"] = animator.preset.model_id
+        extra["estimated_cost_usd"] = stats.get("estimated_cost_usd", 0.0)
+        if stats["failed"]:
+            extra["failed_panels"] = stats["failed"]
+    elif args.animate == "auto":
+        extra["note"] = ("No FAL_KEY set: panels used the offline motion. Set FAL_KEY for real AI 2D animation "
+                         "of every panel (see README 'Real 2D animation').")
     if debug_dir:
         extra["panel_debug_dir"] = str(debug_dir.resolve())
     return deliver(clips, args, size, fps, engine, extra)
 
 
 # ----------------------------------------------------------------------------- mode (c): script
+def scene_sound(s):
+    """Ambience beds and one-shots that match a script scene's setting, time and weather."""
+    night = s.time_of_day == "night"
+    beds = {"rain": "rain", "embers": "fire", "fireflies": "crickets", "snow": "wind"}
+    amb = [beds[s.weather]] if s.weather in beds else []
+    if s.setting == "city":
+        amb.append("city")
+    elif s.setting == "ocean":
+        amb.append("waves")
+    elif s.setting in ("forest", "field", "sakura"):
+        amb.append("crickets" if night else "birds")
+    if not amb or s.setting == "mountains":
+        amb.append("wind")
+    cues = []
+    if s.weather == "rain" and night:
+        cues.append({"type": "thunder", "at": round(s.duration * 0.4, 2), "gain": 0.6})
+    return [{"type": a} for a in dict.fromkeys(amb)], cues
+
+
 def run_script(args):
     from scripts import api_hooks
     from scripts.renderer import VideoFileClip
@@ -259,8 +331,9 @@ def run_script(args):
             rays = LightRays(size, rays_amt, origin=(sx, min(sy, 0.3) - 0.1), seed=s.seed)
         render = with_effects(render, size, particles, density, s.seed, rays)
         tr = s.transition or args.transition or mo["transition_type"]
+        amb, cues = scene_sound(s) if not args.no_sfx else ([], [])
         clips.append(Clip(s.duration, render, tr, tdur, None if args.no_captions else (s.caption or None),
-                          f"scene{s.index + 1}"))
+                          f"scene{s.index + 1}", sfx=cues, ambience=amb))
 
     sb_json = out.with_name(out.stem + "_storyboard.json")
     sb_png = out.with_name(out.stem + "_storyboard.png")
@@ -324,7 +397,9 @@ def build_parser():
     o.add_argument("--density", type=float, default=None, help="particle density multiplier")
     o.add_argument("--transition", default=None, choices=TRANSITIONS, help="override the style's transition")
     o.add_argument("--bgm-volume", type=float, default=0.22)
-    o.add_argument("--no-duck", action="store_true", help="do not duck BGM under the voiceover")
+    o.add_argument("--no-duck", action="store_true", help="do not duck BGM under the voiceover / SFX")
+    o.add_argument("--no-sfx", action="store_true", help="no synthesized sound effects or ambience")
+    o.add_argument("--sfx-volume", type=float, default=1.0, help="sound-effects level")
 
     a = p.add_argument_group("photo mode")
     a.add_argument("--motion", default="auto", choices=MOTIONS)
@@ -339,6 +414,20 @@ def build_parser():
     m.add_argument("--establish", action="store_true", help="show each full page before its panels")
     m.add_argument("--min-panel", type=float, default=0.015, help="minimum panel area (fraction of page)")
     m.add_argument("--debug-panels", action="store_true", help="save pages with detected panels outlined")
+    m.add_argument("--animate", choices=["auto", "cloud", "off"], default="auto",
+                   help="real 2D animation of each panel through fal.ai (auto = when FAL_KEY is set)")
+    m.add_argument("--anim-model", default=None,
+                   help="animation model preset (h3max, h3max-draft, flux3max, kling4, wan3, hailuo23, "
+                        "seedance25) or a full fal model id; default h3max or $ANIME_FAL_MODEL")
+    m.add_argument("--anim-workers", type=int, default=4, help="panels animated in parallel")
+    m.add_argument("--max-cost", type=float, default=10.0, help="abort if the estimated animation cost (USD) "
+                                                                "of uncached panels is higher")
+    m.add_argument("--color-mode", choices=["keep", "anime"], default="keep",
+                   help="keep = original art (B&W stays B&W); anime = colorize while animating")
+    m.add_argument("--plan-out", default=None, help="write a panel plan JSON (+ panel PNGs) and stop")
+    m.add_argument("--plan", default=None, help="render from a (possibly edited) panel plan JSON")
+    m.add_argument("--boil", type=float, default=1.0, help="hand-drawn line boil on offline panels (0 = off)")
+    m.add_argument("--fx-intensity", type=float, default=1.0, help="impact frame / shake strength (0 = off)")
 
     s = p.add_argument_group("script mode")
     s.add_argument("--storyboard-only", action="store_true", help="write storyboard JSON + contact sheet only")
@@ -362,7 +451,9 @@ def main(argv=None):
             sys.exit(run(keep=args.keep, quick=args.quick))
         if args.list_styles:
             return list_styles_cmd()
-        if not args.mode or not args.input:
+        if args.plan and not args.mode:
+            args.mode = "manga"
+        if not args.mode or not (args.input or (args.mode == "manga" and args.plan)):
             parser.error("--mode and --input are required (or use --list-styles / --self-test)")
         if args.duration is not None and args.duration <= 0:
             parser.error("--duration must be positive")
