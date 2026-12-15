@@ -37,7 +37,24 @@ Only pass `--impact-frames` / `--auto-sfx` when the user asks for shonen flashes
 | A prompt, story idea, or script (text or JSON) | `--mode script` | `--storyboard-only`, `--use-api`, `--fit-voiceover` |
 
 Shared options: `--style`, `--duration`, `--fps`, `--voiceover`, `--bgm`, `--output`,
-`--aspect 16:9|9:16|2.39:1|1:1|4:3|21:9`, `--preview`, `--particles`, `--transition`, `--seed`.
+`--aspect 16:9|9:16|2.39:1|1:1|4:3|21:9`, `--preview`, `--particles`, `--transition`, `--seed`,
+`--engine python|remotion|auto`, `--hybrid`, `--remotion-preview`, `--doctor`, `--preset`.
+
+## Hybrid Remotion engine (Upgrades 101–200)
+
+- All TS/Remotion/GLSL code lives in `${CLAUDE_PLUGIN_ROOT}/studio/`.
+- Python builds `StoryboardProject` (`work/<id>/storyboard.json`) then
+  `scripts/remotion_bridge.py` writes `studio/public/project_manifest.json`
+  (schema: `schemas/render_manifest.schema.json`).
+- `--engine python` — never calls Node; Pillow/FFmpeg path (Upgrades 1–100).
+- `--engine remotion` / `auto` — stages media + `npx remotion render AnimeEpisode`.
+- Live scrubbing: `--remotion-preview` or `py scripts/dev.py preview`.
+- Remotion composition rules: deterministic frames only (no wall-clock random);
+  use `useAnimeFrame(2|3)` for on-twos/threes; seek GSAP via `timeline.seek(frame/fps)`;
+  shaders use `u_time = frame/fps`; keep impact flashes vector/ink (never photo invert).
+- Install Node deps once: `py "${CLAUDE_PLUGIN_ROOT}/scripts/dev.py" install`
+  (persistent plugin installs may use `${CLAUDE_PLUGIN_DATA}` for caches).
+- Diagnose: `PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --doctor`
 
 ### Choosing a style (`--style`)
 Run `PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --list-styles` to see the presets, or match the request's mood:

@@ -1,0 +1,42 @@
+{
+  "name": "animate-studio-remotion",
+  "version": "3.0.0",
+  "private": true,
+  "description": "Remotion / React / GLSL hybrid render workspace for Anime Motion Studio",
+  "scripts": {
+    "start": "remotion studio",
+    "build": "remotion bundle",
+    "render": "remotion render AnimeEpisode out/episode.mp4",
+    "still": "remotion still StoryboardContactSheet out/contact.png",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src --ext .ts,.tsx || exit 0",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.240",
+    "@remotion/media-utils": "^4.0.240",
+    "@remotion/player": "^4.0.240",
+    "@remotion/transitions": "^4.0.240",
+    "@remotion/three": "^4.0.240",
+    "@remotion/lottie": "^4.0.240",
+    "@remotion/captions": "^4.0.240",
+    "@remotion/motion-blur": "^4.0.240",
+    "animejs": "^3.2.2",
+    "gsap": "^3.12.5",
+    "lottie-web": "^5.12.2",
+    "pixi.js": "^8.6.6",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.240",
+    "three": "^0.170.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/three": "^0.170.0",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.4"
+  }
+}

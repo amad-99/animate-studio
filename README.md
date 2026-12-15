@@ -1,23 +1,54 @@
-# Anime Motion Studio (v2.1 Studio Grade)
+# Anime Motion Studio (v3.0 Hybrid)
 
 Claude Code plugin (`anime-motion-studio`) that **directs** studio-quality 2D anime video.
-Heavy animation runs on cloud APIs (**Luma Ray**, **fal.ai**, Kling, Vidu) — **zero local GPU**.
-Without keys, you get a clean **offline painterly** path (Ghibli/TOHO skies, soft parallax) — never strobe flashes or robot beeps.
 
-| Mode | What you get |
-|---|---|
-| **sakuga** | Manga → clean panels → soft Ken Burns / cloud I2V. Impact frames & synth SFX are **opt-in**. Default style: `studio-ghibli` |
-| **manga** | Plan + optional fal I2V, offline boil fallback |
-| **photo** | Ken Burns + parallax |
-| **script** | Storyboard + painterly multi-plane scenes |
+**Dual engine:**
 
-## Quick start (offline, clean)
+| Engine | Flag | What runs |
+|---|---|---|
+| **Python** (Upgrades 1–100) | `--engine python` | Pillow painterly / Ken Burns / sakuga + FFmpeg |
+| **Remotion** (Upgrades 101–200) | `--engine remotion` | `studio/` React + SVG + GLSL shaders |
+| **Auto** | `--engine auto` (default) | Remotion if Node + `studio/` ready, else Python |
+
+Heavy AI animation still runs on cloud APIs (**Luma Ray**, **fal.ai**, Kling, Vidu) — **zero local GPU**.
+Without keys, offline painterly **or** Remotion SVG/GLSL showcase still works.
+
+```
+┌─────────────┐     StoryboardProject      ┌──────────────────┐
+│  scripts/   │ work/<id>/storyboard.json  │ remotion_bridge  │
+│  cli.py     │ ─────────────────────────► │ → project_       │
+│  api_hooks  │   raw clips + SFX paths    │   manifest.json  │
+│  sfx/audio  │                            └────────┬─────────┘
+└──────┬──────┘                                     │
+       │ --engine python                            ▼
+       ▼                               ┌────────────────────────┐
+ Pillow encode + audio_mixer           │ studio/ (Remotion)     │
+                                       │ AnimeEpisode + shaders │
+                                       └────────────────────────┘
+```
+
+Shared contract: `schemas/render_manifest.schema.json` (Pydantic + Zod).
+Rules: see `AGENTS.md`. Spec: `docs/UPGRADES_101_200.md`.
+
+## Quick start (offline, clean Python)
 
 ```bash
 cd Animate-Studio
 py -3 -m pip install -r requirements.txt
-py -3 scripts/cli.py --mode sakuga --input outputs/_test/page01.png --style studio-ghibli --output outputs/clean.mp4
+py -3 scripts/cli.py --mode sakuga --input outputs/_test/page01.png \
+  --style studio-ghibli --engine python --output outputs/clean.mp4
 ```
+
+## Remotion hybrid
+
+```bash
+py -3 scripts/dev.py install          # pip + npm in studio/
+py -3 scripts/cli.py --doctor
+py -3 scripts/cli.py --mode sakuga --input page.png --engine remotion --remotion-preview
+py -3 scripts/dev.py preview          # npx remotion studio
+```
+
+`node_modules` is gitignored. For Claude Code plugin data caches, `${CLAUDE_PLUGIN_DATA}` may be used for persistent installs.
 
 ## Cloud (zero local GPU)
 
@@ -25,43 +56,30 @@ Copy `.env.example` → `.env` and set one of:
 
 | Key | Provider |
 |---|---|
-| `LUMA_API_KEY` | [Luma Dream Machine](https://lumalabs.ai/dream-machine/api) (Ray / draft flash) |
-| `FAL_KEY` | [fal.ai](https://fal.ai/dashboard/keys) gateway (Wan / Kling / Seedance / …) |
+| `LUMA_API_KEY` | Luma Dream Machine |
+| `FAL_KEY` | fal.ai gateway |
 | `KLING_API_KEY` / `VIDU_API_KEY` | Direct providers |
-| `FREESOUND_API_KEY` | Real CC0 SFX previews |
+| `FREESOUND_API_KEY` | Real CC0 SFX |
+| `REMOTION_LAMBDA_FUNCTION` / `CLOUD_RUN_RENDER_URL` | Optional remote Remotion |
 
-```bash
-py -3 scripts/cli.py --mode sakuga --input fight.png --model luma --draft   # cheap preview
-py -3 scripts/cli.py --mode sakuga --input fight.png --model auto --style toho-cinematic
-```
-
-Startup prints `[cloud]` or `[offline]` so you always know which path is active.
+MCP / Claude Code can drop stills and clips into `studio/public/media/` — the bridge and `<HybridMediaLayer />` pick them up via the manifest.
 
 ## Styles
 
 `studio-ghibli` · `toho-cinematic` · `david-production` · `cel-classic` · `ghibli-painterly` · `shonen-dramatic` · `sakuga-jjk` · `sakuga-onepiece`
 
-## What v2.1 fixed
-
-- Impact frames / RGB split / debris **off by default** (`--impact-frames` to opt in; ink flashes, not photo invert)
-- Soft cinema camera (bezier + breathing), not random jitter
-- Synth SFX **off by default** — use `--bgm` or Freesound assets
-- Frame sanity guard (rejects black/NaN frames)
-- Float32 grading + ordered dither (less banding); soft overlay grain
-- Painterly offline landscapes instead of geometric blobs
-
 ## Claude Code
 
 ```
 claude --plugin-dir .
-/animate sakuga ./page.png --style studio-ghibli
+/animate sakuga ./page.png --style studio-ghibli --engine auto
 ```
 
-Skill: `${CLAUDE_PLUGIN_ROOT}/skills/anime-animator/SKILL.md` — Script & Character Bible → Storyboard → Draft → Final.
-
-## Self-test
+## Tests
 
 ```bash
+py -3 -m pytest -v
+cd studio && npm run typecheck && npm test
 py -3 scripts/cli.py --self-test --quick --keep
 ```
 

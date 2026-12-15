@@ -1,7 +1,7 @@
 {
   "name": "anime-motion-studio",
-  "version": "2.1.0",
-  "description": "Studio-grade 2D anime director: Claude Code delegates to Luma/fal/Kling/Vidu (zero local GPU). Clean offline painterly fallback (Ghibli/TOHO skies). No strobe VFX or harsh synth by default.",
+  "version": "3.0.0",
+  "description": "Studio-grade 2D anime director (v3 hybrid): Python pipeline + Remotion/TS/GLSL studio. Delegates heavy I2V to Luma/fal/Kling/Vidu (zero local GPU). Clean offline painterly + SVG/shader fallback.",
   "author": {
     "name": "amad-99"
   },

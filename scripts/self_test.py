@@ -79,6 +79,32 @@ def run(keep: bool = False, quick: bool = False, out_dir: str | None = None) -> 
     else:
         check("FFmpeg", False, "not found on PATH / ANIME_FFMPEG / imageio-ffmpeg - MP4 output disabled (GIF fallback)")
 
+    print("\nHybrid / Remotion preflight", flush=True)
+    node = shutil.which("node")
+    npm = shutil.which("npm")
+    check("Node.js", bool(node), node or "not on PATH — --engine remotion will fall back to python")
+    check("npm", bool(npm), npm or "not on PATH")
+    studio_pkg = ROOT / "studio" / "package.json"
+    check("studio/package.json", studio_pkg.is_file(), str(studio_pkg) if studio_pkg.is_file() else "missing")
+    schema = ROOT / "schemas" / "render_manifest.schema.json"
+    check("render_manifest schema", schema.is_file())
+    try:
+        from scripts.remotion_bridge import remotion_ready, resolve_engine
+        check("remotion_ready", remotion_ready() or None,
+              "ready" if remotion_ready() else "Node/studio incomplete (python engine still OK)")
+        check("resolve_engine(auto)", resolve_engine("auto") in ("python", "remotion"), resolve_engine("auto"))
+        check("resolve_engine(python)", resolve_engine("python") == "python")
+    except Exception as e:  # noqa: BLE001
+        check("remotion_bridge", False, str(e))
+    try:
+        from scripts.render_manifest import RenderManifest
+        m = RenderManifest(projectId="selftest", fps=24, width=1280, height=720, durationFrames=24,
+                           style="studio-ghibli",
+                           shots=[{"id": "s1", "startMs": 0, "durationMs": 1000}])
+        check("RenderManifest validate", len(m.validate_contract()) == 0)
+    except Exception as e:  # noqa: BLE001
+        check("RenderManifest", False, str(e))
+
     print("\nEngines", flush=True)
     from scripts.atmosphere import PARTICLE_KINDS, TRANSITIONS, LightRays, ParticleSystem, transition
     from scripts.ken_burns import KenBurns, LayeredParallax
@@ -308,8 +334,17 @@ def run(keep: bool = False, quick: bool = False, out_dir: str | None = None) -> 
                                  max_cost=0.0, fx_intensity=0.2, impact_frames=False, no_sfx=True)
         check("Clean manga offline (no strobes)", Path(summary["output"]).is_file(),
               f"{summary.get('duration')}s impact={summary.get('impact_frames')}")
+        # Hybrid bridge: StoryboardProject → RenderManifest (no Node required)
+        from scripts.remotion_bridge import storyboard_to_manifest, write_manifest
+        from scripts.render_manifest import RenderManifest
+        manif = storyboard_to_manifest(project, hybrid=True)
+        check("Hybrid manifest from sakuga project", isinstance(manif, RenderManifest) and len(manif.shots) > 0,
+              f"{len(manif.shots)} shots, {manif.durationFrames} frames")
+        tmp_manif = out_dir_p / "hybrid_manifest.json"
+        write_manifest(manif, tmp_manif)
+        check("Manifest JSON written", tmp_manif.is_file())
         if keep:
-            print(f"  Ghibli demo: {ghibli_out}\n  Clean manga: {clean_out}", flush=True)
+            print(f"  Ghibli demo: {ghibli_out}\n  Clean manga: {clean_out}\n  Manifest: {tmp_manif}", flush=True)
     except Exception as e:  # noqa: BLE001
         check("Painterly / clean demo", False, f"{type(e).__name__}: {e}")
 

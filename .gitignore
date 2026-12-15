@@ -18,3 +18,14 @@ frames/
 tmp/
 .pytest_cache/
 .claude/settings.local.json
+studio/node_modules/
+studio/out/
+studio/dist/
+studio/.remotion/
+.remotion/
+studio/public/media/
+studio/public/audio/
+!studio/public/media/.gitkeep
+!studio/public/audio/.gitkeep
+studio/public/project_manifest.tmp.json
+*.timings.json

@@ -250,14 +250,40 @@ def print_mode_banner(cfg=None):
         log("         Add LUMA_API_KEY or FAL_KEY to .env for studio-grade AI animation (see .env.example).")
 
 
+def _apply_export_preset(args):
+    """Map --preset to aspect / size / crf hints."""
+    preset = getattr(args, "preset", None)
+    if not preset:
+        return
+    table = {
+        "youtube-4k": dict(aspect="16:9", width=3840, height=2160, crf=18),
+        "youtube-1080p": dict(aspect="16:9", width=1920, height=1080, crf=18),
+        "reels-9x16": dict(aspect="9:16", width=1080, height=1920, crf=20),
+        "x-720p": dict(aspect="16:9", width=1280, height=720, crf=23),
+        "discord-8mb": dict(aspect="16:9", width=1280, height=720, crf=28),
+    }
+    cfg = table.get(preset) or {}
+    for k, v in cfg.items():
+        if k == "aspect":
+            args.aspect = v
+        elif k == "width" and not args.width:
+            args.width = v
+        elif k == "height" and not args.height:
+            args.height = v
+        elif k == "crf":
+            args.crf = v
+
+
 def run_sakuga(args):
     """Clean studio pipeline (offline painterly by default; cloud when keys exist)."""
     from scripts.config import get_config
+    from scripts.remotion_bridge import render_via_remotion, resolve_engine
     from scripts.sakuga_pipeline import build_project, render_project
 
     cfg = get_config()
     cfg.ensure_dirs()
     print_mode_banner(cfg)
+    _apply_export_preset(args)
     style = args.style or "studio-ghibli"
     rtl = not args.ltr
     intensity = args.intensity or "mild"
@@ -276,6 +302,51 @@ def run_sakuga(args):
     project.impact_frames = want_impact
     out = output_path(args)
     args.output = str(out)
+
+    if getattr(args, "fork_project", None):
+        import shutil
+        from pathlib import Path
+        src = project.work_dir()
+        dest = Path(args.fork_project)
+        if src.is_dir():
+            shutil.copytree(src, dest, dirs_exist_ok=True)
+            log(f"[fork] copied project → {dest}")
+
+    engine = resolve_engine(getattr(args, "engine", "auto"))
+    if engine == "remotion":
+        # Stage cloud I2V clips onto ShotSpec.raw_clip for HybridMediaLayer (no Pillow encode)
+        if project.model != "offline" and cfg.has_any_video_key():
+            try:
+                from scripts.api_hooks import render_shots_parallel
+                from scripts.model_router import estimate_cost
+                work = project.work_dir()
+                raw_dir = work / "raw_shots"
+                cost = estimate_cost(project.shots, draft=project.draft, override=project.model)
+                if args.max_cost is None or cost <= args.max_cost:
+                    videos = render_shots_parallel(
+                        project.shots, raw_dir, (1280, 720),
+                        workers=args.anim_workers, draft=project.draft, model_override=project.model)
+                    for s in project.shots:
+                        if videos.get(s.id):
+                            s.raw_clip = str(videos[s.id])
+            except Exception as e:  # noqa: BLE001
+                log(f"[hybrid] cloud clip pre-pass skipped: {e}")
+        summary = render_via_remotion(
+            project, out,
+            draft_overlay=bool(getattr(args, "draft_overlay", False)),
+            bilingual=bool(getattr(args, "bilingual", False)),
+            hybrid=bool(getattr(args, "hybrid", False)),
+            bgm=args.bgm, voiceover=args.voiceover,
+            shot_index=getattr(args, "shot", None),
+            codec=getattr(args, "codec", "h264"),
+            crf=args.crf,
+            preview=bool(getattr(args, "remotion_preview", False) or args.preview),
+        )
+        summary["mode"] = "sakuga"
+        summary["engine"] = "remotion"
+        print(json.dumps(summary))
+        return summary
+
     summary = render_project(
         project, out, seed=args.seed, workers=args.anim_workers,
         impact_frames=want_impact, auto_sfx=want_sfx, bgm=args.bgm, motion_ref=args.motion_ref,
@@ -284,6 +355,7 @@ def run_sakuga(args):
         aggressive_fx=want_impact,
     )
     summary["mode"] = "sakuga"
+    summary["engine"] = "python"
     print(json.dumps(summary))
     return summary
 
@@ -460,6 +532,23 @@ def build_parser():
     o.add_argument("--no-sfx", action="store_true", help="no synthesized sound effects or ambience")
     o.add_argument("--sfx-volume", type=float, default=1.0, help="sound-effects level")
 
+    e = p.add_argument_group("hybrid engine (Upgrades 101–200)")
+    e.add_argument("--engine", choices=["auto", "python", "remotion"], default="auto",
+                   help="python = Pillow/FFmpeg path; remotion = studio/ Remotion; auto = remotion if Node ready")
+    e.add_argument("--hybrid", action="store_true",
+                   help="cloud AI hero shots + Remotion/GLSL for skies, VFX, titles")
+    e.add_argument("--draft-overlay", action="store_true",
+                   help="burn timecode/shot metadata (hidden on final unless set)")
+    e.add_argument("--shot", type=int, default=None, help="render only shot index N (Remotion --frames)")
+    e.add_argument("--codec", choices=["h264", "prores", "webm"], default="h264")
+    e.add_argument("--bilingual", action="store_true", help="Japanese above English subtitles")
+    e.add_argument("--fork-project", default=None, help="copy work dir and re-style for A/B tests")
+    e.add_argument("--preset", choices=["youtube-4k", "youtube-1080p", "reels-9x16", "x-720p", "discord-8mb"],
+                   default=None, help="export profile")
+    e.add_argument("--doctor", action="store_true", help="diagnose Python/Node/Remotion/FFmpeg/API keys")
+    e.add_argument("--remotion-preview", action="store_true",
+                   help="launch npx remotion studio (live scrubbing) instead of encoding")
+
     a = p.add_argument_group("photo mode")
     a.add_argument("--motion", default="auto", choices=MOTIONS)
     a.add_argument("--focus", default=None, help="zoom target x,y in 0..1, e.g. 0.6,0.4")
@@ -527,6 +616,16 @@ def main(argv=None):
     try:
         from scripts.config import get_config
         cfg = get_config()  # load .env early
+        if getattr(args, "doctor", False):
+            from scripts.remotion_bridge import doctor
+            from scripts.renderer import find_ffmpeg
+            info = doctor()
+            info["ffmpeg"] = find_ffmpeg()
+            info["fal_key"] = bool(cfg.fal_key)
+            info["luma_key"] = bool(getattr(cfg, "luma_api_key", None))
+            info["freesound"] = bool(cfg.freesound_api_key)
+            print(json.dumps(info, indent=2))
+            return info
         if args.mode and args.mode != "sakuga" and not args.self_test and not args.list_styles:
             print_mode_banner(cfg)
         if args.self_test:
@@ -539,9 +638,12 @@ def main(argv=None):
         if args.plan and not args.mode:
             args.mode = "manga"
         if not args.mode or not (args.input or (args.mode == "manga" and args.plan)):
-            parser.error("--mode and --input are required (or use --list-styles / --self-test)")
+            parser.error("--mode and --input are required (or use --list-styles / --self-test / --doctor)")
         if args.duration is not None and args.duration <= 0:
             parser.error("--duration must be positive")
+        # Non-sakuga modes keep the Python engine unless remotion is forced with a storyboard bridge later
+        if args.mode != "sakuga" and getattr(args, "engine", "auto") == "remotion":
+            log("[engine] remotion path is wired for sakuga first; using python encode for this mode")
         return {"photo": run_photo, "manga": run_manga, "script": run_script,
                 "sakuga": run_sakuga}[args.mode](args)
     except (FileNotFoundError, ValueError) as e:

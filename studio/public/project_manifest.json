@@ -1,0 +1,46 @@
+{
+  "manifestVersion": "3.0",
+  "projectId": "demo",
+  "title": "Hybrid Demo",
+  "fps": 24,
+  "width": 1280,
+  "height": 720,
+  "aspect": "16:9",
+  "durationFrames": 192,
+  "style": "studio-ghibli",
+  "engine": "remotion",
+  "draftOverlay": false,
+  "bilingual": false,
+  "hybrid": false,
+  "shaders": ["film_finish", "halation"],
+  "shots": [
+    {
+      "id": "s1",
+      "role": "establish",
+      "startMs": 0,
+      "durationMs": 4000,
+      "transition": "crossfade",
+      "transitionMs": 400,
+      "camera": "pan",
+      "layers": [],
+      "impacts": []
+    },
+    {
+      "id": "s2",
+      "role": "hold",
+      "startMs": 3800,
+      "durationMs": 4000,
+      "transition": "crossfade",
+      "transitionMs": 400,
+      "camera": "dolly_zoom",
+      "layers": [],
+      "impacts": []
+    }
+  ],
+  "audio": { "bgm": "", "bgmVolume": 0.22, "voiceover": "", "cues": [] },
+  "subtitles": [],
+  "characters": [],
+  "camera": {},
+  "fx": [],
+  "panels": []
+}
