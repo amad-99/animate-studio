@@ -284,11 +284,6 @@ def run_sakuga(args):
     cfg.ensure_dirs()
     print_mode_banner(cfg)
     _apply_export_preset(args)
-    if not getattr(args, "allow_offline", False) and not cfg.has_any_video_key():
-        raise ValueError(
-            "Cloud rendering required: set LUMA_API_KEY or FAL_KEY in .env "
-            "(pass --allow-offline only if you explicitly want local Pillow encode)."
-        )
     style = args.style or "studio-ghibli"
     rtl = not args.ltr
     intensity = args.intensity or "mild"
@@ -401,19 +396,10 @@ def run_script(args):
     from scripts.script_storyboard import contact_sheet, flatten, paint_scene, parse_script, storyboard_to_json
     from scripts.sound_designer import design_script_scenes
 
-    # Zero-touch audio before anything else
+    # Zero-touch synth audio (no cloud video key required)
     ensure_audio_ready(fetch=True)
 
-    from scripts.config import get_config
-    cfg = get_config()
-    if not getattr(args, "allow_offline", False) and not cfg.has_any_video_key():
-        raise ValueError(
-            "Cloud rendering required: set LUMA_API_KEY or FAL_KEY in .env "
-            "(pass --allow-offline only if you explicitly want local Pillow encode)."
-        )
-    # Prefer cloud image/video hooks whenever keys exist
-    if cfg.has_any_video_key() or api_hooks.image_api_configured():
-        args.use_api = True
+    from scripts.remotion_bridge import remotion_ready, resolve_engine, script_board_to_project, mix_synth_audio, render_via_remotion
 
     src = " ".join(args.input)
     src_path = Path(src) if args.input and len(args.input) == 1 else None
@@ -515,6 +501,40 @@ def run_script(args):
 
     want_impact = bool(style.get("sakuga", {}).get("impact_frames")) or getattr(args, "impact_frames", False)
 
+    if not args.bgm:
+        bp = default_bgm_path()
+        if bp:
+            args.bgm = str(bp)
+
+    engine_name = resolve_engine(getattr(args, "engine", "auto"))
+    out = output_path(args)
+    args.output = str(out)
+    sb_json = out.with_name(out.stem + "_storyboard.json")
+    sb_json.parent.mkdir(parents=True, exist_ok=True)
+    data = storyboard_to_json(board)
+    data["style"] = style["name"]
+    data["target_duration"] = target
+    sb_json.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    extra = {"storyboard_json": str(sb_json.resolve()), "scenes": len(shots),
+             "style": style["name"], "target_duration": target}
+
+    # Code-drawn path: JS StyleWorld → headless Chrome → ffmpeg (no Pillow plate loop)
+    if engine_name == "remotion" and remotion_ready() and not args.storyboard_only:
+        log("[engine] Remotion code-drawn frames (your styles, not Lemo-Opuscar skins)")
+        project = script_board_to_project(board, bgm=args.bgm)
+        summary = render_via_remotion(
+            project, out, draft_overlay=bool(getattr(args, "draft_overlay", False)),
+            bgm=args.bgm, voiceover=args.voiceover, codec=getattr(args, "codec", "h264"), crf=args.crf,
+            preview=bool(getattr(args, "remotion_preview", False)),
+        )
+        if Path(summary.get("output") or out).is_file() and not getattr(args, "remotion_preview", False):
+            mix_synth_audio(Path(summary["output"]), project, bgm=args.bgm, voiceover=args.voiceover)
+        summary.update(extra)
+        summary["mode"] = "script"
+        summary["engine"] = "remotion-code"
+        print(json.dumps(summary))
+        return summary
+
     clips, thumbs = [], []
     for s in shots:
         log(f"  scene {s.index + 1}/{len(shots)}: {s.setting}/{s.time_of_day} cam={s.camera} "
@@ -567,27 +587,20 @@ def run_script(args):
         clips.append(Clip(s.duration, render, tr, tdur, None if args.no_captions else (s.caption or None),
                           f"scene{s.index + 1}", sfx=cues, ambience=amb))
 
-    sb_json = out.with_name(out.stem + "_storyboard.json")
     sb_png = out.with_name(out.stem + "_storyboard.png")
-    sb_json.parent.mkdir(parents=True, exist_ok=True)
-    data = storyboard_to_json(board)
-    data["style"] = style["name"]
-    data["target_duration"] = target
-    sb_json.write_text(json.dumps(data, indent=2), encoding="utf-8")
     contact_sheet(board, thumbs, sb_png)
+    extra["storyboard_png"] = str(sb_png.resolve())
     log(f"Storyboard: {sb_json}  +  {sb_png}")
-    extra = {"storyboard_json": str(sb_json.resolve()), "storyboard_png": str(sb_png.resolve()),
-             "scenes": len(shots), "style": style["name"], "target_duration": target}
     if args.storyboard_only:
         summary = {"output": None, "mode": "script", **extra,
                    "duration": round(sum(s.duration for s in shots) - tdur * max(0, len(shots) - 1), 2)}
         print(json.dumps(summary))
         return summary
-    # Force audio path: never silent when BGM/SFX available
-    if not args.bgm:
-        bp = default_bgm_path()
-        if bp:
-            args.bgm = str(bp)
+    if engine_name != "python" and not getattr(args, "allow_offline", False):
+        raise ValueError(
+            "Code-drawn Remotion engine needs `cd studio && npm install` once. "
+            "In Claude use /animate after that. Pass --allow-offline only for Pillow."
+        )
     return deliver(clips, args, size, fps, engine, extra)
 
 
@@ -763,9 +776,6 @@ def main(argv=None):
             from scripts.config import MAX_DURATION_SEC
             log(f"[duration] clamping --duration {args.duration} → {MAX_DURATION_SEC}s")
             args.duration = float(MAX_DURATION_SEC)
-        # Non-sakuga modes keep the Python engine unless remotion is forced with a storyboard bridge later
-        if args.mode != "sakuga" and getattr(args, "engine", "auto") == "remotion":
-            log("[engine] remotion path is wired for sakuga first; using python encode for this mode")
         return {"photo": run_photo, "manga": run_manga, "script": run_script,
                 "sakuga": run_sakuga}[args.mode](args)
     except (FileNotFoundError, ValueError) as e:

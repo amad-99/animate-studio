@@ -1,41 +1,25 @@
-# Anime Motion Studio (v3.0 — cloud director)
+# Anime Motion Studio (v3 — code-drawn)
 
-Claude Code plugin that directs **cloud** 2D anime (Luma Ray / fal.ai / Kling / Vidu).  
-Local machine: storyboard + audio mux only — **not** offline Pillow frame rendering.
+Plain-text prompt → **our** style presets drawn in JS → headless Chrome frames → ffmpeg → local synth audio.
 
-## Setup
+Same *pipeline idea* as Lemo-Opuscar (`render(t)` + Chrome + ffmpeg). **Different drawings:** One Piece Wano, Ghibli, TOHO, David Production — not their skins.
 
-1. Copy `.env.example` → `.env` and set **`LUMA_API_KEY`** or **`FAL_KEY`**.
-2. `py -3 -m pip install -r requirements.txt`
-3. Remotion workspace (optional hybrid UI):
+## Once
 
 ```bash
-cd studio
+cd Animate-Studio/studio
 npm install
 ```
 
-(`package.json` is inside **`studio/`**, not the plugin root.)
+(`package.json` is in **`studio/`**, not the plugin root.)
 
-## Plain text → video
-
-```bash
-py -3 scripts/cli.py --input "Luffy vs Kaido in One Piece style for 30 seconds" --model luma --use-api
-```
-
-Style / duration (max 300s) / BGM+SFX are automatic. Requires a cloud video key.
-
-| Key | Provider |
-|---|---|
-| `LUMA_API_KEY` | Luma Dream Machine |
-| `FAL_KEY` | fal.ai |
-| `FREESOUND_API_KEY` | Optional real SFX (else synth) |
-
-## Claude Code
+## In Claude Code
 
 ```
-claude --plugin-dir .
-/animate Luffy vs Kaido in One Piece style for 45 seconds
+/animate Luffy vs Kaido in One Piece style for 30 seconds
 ```
+
+You do **not** run the CLI yourself. No Luma/fal key required for this path.
 
 ## License
 

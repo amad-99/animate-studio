@@ -43,11 +43,11 @@ export const RemotionRoot: React.FC = () => {
       <Composition id="BeforeAfter" component={BeforeAfter} durationInFrames={fps * 4} fps={fps} width={width} height={height} />
       <Composition id="CreditsRoll" component={CreditsRoll} durationInFrames={fps * 12} fps={fps} width={width} height={height} />
       <Composition id="TitleCard" component={TitleCard} durationInFrames={fps * 3} fps={fps} width={width} height={height} />
-      <Composition id="ghibli_journey" component={GhibliJourney} durationInFrames={fps * 8} fps={fps} width={width} height={height} />
-      <Composition id="shonen_duel" component={ShonenDuel} durationInFrames={fps * 8} fps={fps} width={width} height={height} />
-      <Composition id="toho_romance" component={TohoRomance} durationInFrames={fps * 8} fps={fps} width={width} height={height} />
-      <Composition id="manga_reel" component={MangaReel} durationInFrames={fps * 8} fps={fps} width={width} height={height} />
-      <Composition id="anime_opening" component={AnimeOpening} durationInFrames={fps * 10} fps={fps} width={width} height={height} />
+      <Composition id="ghibli-journey" component={GhibliJourney} durationInFrames={fps * 8} fps={fps} width={width} height={height} />
+      <Composition id="shonen-duel" component={ShonenDuel} durationInFrames={fps * 8} fps={fps} width={width} height={height} />
+      <Composition id="toho-romance" component={TohoRomance} durationInFrames={fps * 8} fps={fps} width={width} height={height} />
+      <Composition id="manga-reel" component={MangaReel} durationInFrames={fps * 8} fps={fps} width={width} height={height} />
+      <Composition id="anime-opening" component={AnimeOpening} durationInFrames={fps * 10} fps={fps} width={width} height={height} />
     </>
   );
 };

@@ -58,6 +58,14 @@ const BUILTIN: Record<string, StylePreset> = {
     motion: { fps: 24, camera_speed: 0.9 },
     stylization: { grain_amount: 0.015 },
   },
+  "one-piece": {
+    name: "one-piece",
+    display_name: "One Piece (Wano)",
+    atmosphere: { particle_type: "embers", particle_density: 0.75, light_rays: 0.28 },
+    motion: { fps: 24, camera_speed: 1.7, shake: 0.012 },
+    stylization: { grain_amount: 0.02, edge_thickness: 3 },
+    sakuga: { intensity: "shonen", impact_frames: true, haki_lightning: true },
+  },
 };
 
 export function loadStyle(name: string): StylePreset {

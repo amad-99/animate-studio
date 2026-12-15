@@ -5,31 +5,31 @@ description: Studio-grade 2D anime director. Claude Code delegates heavy animati
 
 # Anime Animator
 
-CLI: `${CLAUDE_PLUGIN_ROOT}/scripts/cli.py`. You are the Director — **cloud only** (Luma / fal / Kling / Vidu).
-Never suggest offline Pillow rendering, `--engine python` encode, `--self-test`, or local Remotion CPU
-renders unless the user explicitly asks. Heavy frames come from cloud I2V; local work is storyboard + mux only.
+CLI: `${CLAUDE_PLUGIN_ROOT}/scripts/cli.py`. You are the Director.
+
+**How frames are made (Opuscar-like pipeline, our styles):**
+JavaScript `StyleWorld` in `studio/` draws every frame from the prompt + style preset
+(`one-piece`, `studio-ghibli`, `toho-cinematic`, `david-production`, …). Remotion uses
+headless Chrome to screenshot `render(t)`, ffmpeg stitches MP4, `scripts/sfx.py` synthesizes
+BGM/SFX locally. **Do not** clone Lemo-Opuscar skins. **Do not** require Luma/fal.
 
 ## Plain-text prompts (preferred)
 
-When the user types **only a story** (no files, no JSON, no flags):
+When the user types **only a story**:
 
-1. **Do not ask** for audio files, JSON scripts, CLI flags, or offline setup.
-2. Ensure `.env` has `LUMA_API_KEY` or `FAL_KEY`. If missing, tell them to add a key — **do not** fall back offline.
-3. Detect style: `One Piece` / `Wano` / `Luffy` → `one-piece` (auto).
-4. Detect duration: `30 seconds` / `2 minutes` → seconds, **clamped to ≤300**; else infer from story beats.
-5. Run:
+1. Do not ask for API keys, audio files, JSON, or CLI flags.
+2. Detect style (`One Piece` → `one-piece`) and duration (max 300s).
+3. Run:
 
 ```
-PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --input "<exact user prompt>" --model luma --use-api
+PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --input "<exact user prompt>"
 ```
 
-Audio bootstraps automatically. Skip TTS if no key — still mux BGM+SFX.
+If Remotion deps are missing, tell them **once**: `cd "${CLAUDE_PLUGIN_ROOT}/studio" && npm install`.
 
 ## 0. Before the first render
 
-1. Python: `python3` / `python` / `py -3` as `PY`.
-2. Confirm cloud key in `${CLAUDE_PLUGIN_ROOT}/.env` (`LUMA_API_KEY` or `FAL_KEY`).
-3. Quote paths with spaces.
+Python: `python3` / `python` / `py -3`. Quote paths with spaces.
 
 ## 1. Pick the mode
 

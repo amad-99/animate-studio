@@ -2,10 +2,10 @@ import React from "react";
 import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig, interpolate } from "remotion";
 import type { ShotManifest } from "../schema/renderManifest";
 import { HybridMediaLayer } from "./HybridMediaLayer";
+import { StyleWorld } from "./StyleWorld";
 import { useAnimeFrame } from "../hooks/useAnimeFrame";
 import { ImpactFrame } from "../fx/ImpactFrame";
 import { SpeedLinesCanvas } from "../fx/SpeedLinesCanvas";
-import { GhibliSky } from "../vectors/GhibliSky";
 
 export const AnimeScene: React.FC<{
   shot: ShotManifest;
@@ -13,7 +13,7 @@ export const AnimeScene: React.FC<{
   draftOverlay?: boolean;
 }> = ({ shot, styleName, draftOverlay }) => {
   const frame = useCurrentFrame();
-  const { fps, width, height } = useVideoConfig();
+  const { fps } = useVideoConfig();
   const { held } = useAnimeFrame(2);
   const durFrames = Math.max(1, Math.round((shot.durationMs / 1000) * fps));
   const hasImpact = (shot.impacts || []).some(
@@ -26,11 +26,17 @@ export const AnimeScene: React.FC<{
   return (
     <AbsoluteFill style={{ backgroundColor: "#0d1520" }}>
       {!shot.media && !(shot.layers && shot.layers.length) ? (
-        <GhibliSky width={width} height={height} timeOfDay="golden-hour" />
-      ) : null}
-      <AbsoluteFill style={{ transform: `translateX(${pan * 0.15}px) scale(${1 + pan * 0.0004})` }}>
-        <HybridMediaLayer layers={shot.layers} media={shot.media} styleName={styleName} />
-      </AbsoluteFill>
+        <StyleWorld
+          styleName={styleName}
+          role={shot.role}
+          camera={shot.camera}
+          caption={shot.caption}
+        />
+      ) : (
+        <AbsoluteFill style={{ transform: `translateX(${pan * 0.15}px) scale(${1 + pan * 0.0004})` }}>
+          <HybridMediaLayer layers={shot.layers} media={shot.media} styleName={styleName} />
+        </AbsoluteFill>
+      )}
       {isAction ? <SpeedLinesCanvas focusX={0.5} focusY={0.45} intensity={0.7} /> : null}
       {hasImpact ? <ImpactFrame intensity={0.85} /> : null}
       {draftOverlay ? (

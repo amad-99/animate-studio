@@ -42,23 +42,24 @@ def node_available() -> bool:
 
 
 def remotion_ready() -> bool:
-    return node_available() and (STUDIO / "package.json").is_file()
+    return node_available() and (STUDIO / "package.json").is_file() and (
+        (STUDIO / "node_modules" / "remotion").is_dir() or (STUDIO / "node_modules").is_dir()
+    )
 
 
 def resolve_engine(requested: str) -> str:
-    """Return 'remotion' or 'python'. 'auto' prefers remotion when Node+studio exist."""
+    """Return 'remotion' or 'python'. Default 'auto' prefers code-drawn Remotion (Chrome frames)."""
     req = (requested or "auto").lower()
     if req == "python":
         return "python"
-    if req == "remotion":
-        if not remotion_ready():
-            log("[engine] --engine remotion requested but Node/studio missing; falling back to python")
-            return "python"
-        return "remotion"
-    # auto
     if remotion_ready():
         return "remotion"
-    log("[engine] Node/studio not ready — using python engine")
+    if req == "remotion":
+        raise RuntimeError(
+            "Remotion is not installed. In Claude you don't type this yourself — but the plugin needs "
+            "`cd studio && npm install` once so Chrome can screenshot JS frames."
+        )
+    log("[engine] studio/node_modules missing — install with: cd studio && npm install")
     return "python"
 
 
@@ -297,6 +298,82 @@ def render_via_remotion(
         "shots": len(manifest.shots),
     })
     return result
+
+
+def script_board_to_project(board: dict, *, bgm: str | None = None) -> StoryboardProject:
+    """Turn prompt_director / parse_script output into StoryboardProject for Remotion."""
+    from scripts.schemas import AudioCue, ImpactEvent, ShotSpec
+
+    style = board.get("style") or "one-piece"
+    op = "one-piece" in style or "onepiece" in style
+    shots = []
+    for s in board.get("scenes") or []:
+        dur = float(getattr(s, "duration", 4.0) or 4.0)
+        sfx = []
+        for c in getattr(s, "sfx", None) or []:
+            if isinstance(c, dict):
+                sfx.append(AudioCue(type=c.get("type", "impact"), at=float(c.get("at", 0)),
+                                    gain=float(c.get("gain", 1)), source="synth"))
+        impacts = []
+        if op:
+            impacts.append(ImpactEvent(t=dur * 0.45, kind="heavy_punch", invert=True, intensity=1.0))
+        shots.append(ShotSpec(
+            id=f"s{getattr(s, 'index', len(shots))}",
+            role="clash" if op else "hold",
+            duration=dur,
+            motion_prompt=getattr(s, "description", "") or "",
+            camera_prompt=getattr(s, "camera", "") or "pan",
+            sfx=sfx,
+            impacts=impacts,
+            transition="wipe" if op else "crossfade",
+            transition_duration=0.22 if op else 0.4,
+        ))
+    return StoryboardProject(
+        project_id="prompt",
+        title=board.get("title") or "episode",
+        style=style,
+        fps=int(board.get("fps") or 24),
+        model="offline",
+        bgm=bgm or board.get("bgm") or "",
+        impact_frames=op,
+        auto_sfx=True,
+        shots=shots,
+        notes=board.get("plain_prompt") or "",
+    )
+
+
+def mix_synth_audio(video_path: Path, project: StoryboardProject, bgm: str | None = None,
+                    voiceover: str | None = None) -> Path:
+    """Local synthesized SFX + looped BGM onto a Remotion silent (or video) MP4."""
+    from scripts.audio_mixer import mix_audio
+    from scripts.sfx import render_track, write_wav
+
+    video_path = Path(video_path)
+    total = sum(float(s.duration) for s in project.shots) or 8.0
+    cues, t = [], 0.0
+    beds = [{"type": "wind", "start": 0.0, "end": total, "gain": 0.12}]
+    for s in project.shots:
+        for c in s.sfx or []:
+            cues.append({"type": c.type, "t": t + float(c.at), "gain": float(c.gain)})
+        for ev in s.impacts or []:
+            cues.append({"type": "heavy_impact", "t": t + float(ev.t), "gain": 1.0})
+            cues.append({"type": "electric", "t": t + float(ev.t) + 0.05, "gain": 0.7})
+        t += float(s.duration)
+    sfx_wav = video_path.with_name(video_path.stem + ".sfx.wav")
+    if cues:
+        buf = render_track(cues, beds, total, seed=7)
+        write_wav(buf, sfx_wav)
+    out = video_path
+    mixed = video_path.with_name(video_path.stem + "_mix.mp4")
+    mix_audio(video_path, mixed, voiceover=voiceover, bgm=bgm or project.bgm or None,
+              duration=total, sfx=sfx_wav if sfx_wav.is_file() else None, lufs=-14.0)
+    if mixed.is_file() and mixed.stat().st_size > 1000:
+        if mixed.resolve() != video_path.resolve():
+            video_path.write_bytes(mixed.read_bytes())
+            mixed.unlink(missing_ok=True)
+        out = video_path
+    sfx_wav.unlink(missing_ok=True)
+    return out
 
 
 def doctor() -> dict[str, Any]:

@@ -64,7 +64,12 @@ export const RenderManifestSchema = z.object({
         .default([]),
     })
     .optional()
-    .default({}),
+    .default({
+      bgm: "",
+      bgmVolume: 0.22,
+      voiceover: "",
+      cues: [],
+    }),
   subtitles: z
     .array(
       z.object({
@@ -77,14 +82,15 @@ export const RenderManifestSchema = z.object({
     )
     .optional()
     .default([]),
-  characters: z.array(z.record(z.any())).optional().default([]),
-  camera: z.record(z.any()).optional().default({}),
-  fx: z.array(z.record(z.any())).optional().default([]),
-  panels: z.array(z.record(z.any())).optional().default([]),
+  characters: z.array(z.record(z.string(), z.any())).optional().default([]),
+  camera: z.record(z.string(), z.any()).optional().default({}),
+  fx: z.array(z.record(z.string(), z.any())).optional().default([]),
+  panels: z.array(z.record(z.string(), z.any())).optional().default([]),
 });
 
 export type RenderManifest = z.infer<typeof RenderManifestSchema>;
 export type ShotManifest = z.infer<typeof ShotManifestSchema>;
+export type MediaLayer = z.infer<typeof MediaLayerSchema>;
 
 export function parseManifest(data: unknown): RenderManifest {
   return RenderManifestSchema.parse(data);

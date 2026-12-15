@@ -1,10 +1,12 @@
 import React from "react";
 import { AbsoluteFill, Img, staticFile } from "remotion";
-import type { RenderManifest } from "../schema/renderManifest";
+import { parseManifest, type RenderManifest } from "../schema/renderManifest";
 import demo from "../../public/project_manifest.json";
 
+const demoManifest = parseManifest(demo);
+
 export const StoryboardContactSheet: React.FC<Partial<RenderManifest>> = (props) => {
-  const manifest = { ...(demo as RenderManifest), ...props };
+  const manifest = { ...demoManifest, ...props };
   const panels = (manifest.panels || []).slice(0, 12);
   const cols = 4;
   return (
