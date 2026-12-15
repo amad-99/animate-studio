@@ -176,6 +176,48 @@ def run(keep: bool = False, quick: bool = False, out_dir: str | None = None) -> 
     check("fal.ai key (real 2D animation of manga panels)", True if api_key() else None,
           "FAL_KEY set" if api_key() else "FAL_KEY not set - manga panels use the offline motion")
 
+    # --- Sakuga pipeline modules (offline) ---
+    try:
+        from scripts.config import get_config
+        from scripts.schemas import ImpactEvent, StoryboardProject
+        from scripts.choreographer import expand_panel
+        from scripts.impact_frames import SakugaImpactFX, make_impact_silhouette
+        from scripts.vfx_camera import VFXCamera, chromatic_burst
+        from scripts.manga_extractor import detect_panels_cv, enhance_lineart, normalize_aspect
+        from scripts.bubble_cleaner import detect_bubbles, inpaint_local
+        from scripts.colorizer import offline_colorize
+        from scripts.atmosphere import SakugaFX, anime_grade
+        cfg = get_config()
+        check("Config + schemas", True, f"cache={cfg.cache_dir.name}")
+        page = Image.new("RGB", (640, 900), (250, 248, 240))
+        from PIL import ImageDraw
+        d = ImageDraw.Draw(page)
+        d.rectangle([20, 20, 620, 400], outline=(0, 0, 0), width=4, fill=(220, 220, 220))
+        d.ellipse([80, 80, 280, 220], fill=(255, 255, 255), outline=(0, 0, 0), width=3)  # bubble
+        boxes = detect_panels_cv(page, rtl=True)
+        check("OpenCV/XY panel extract", len(boxes) >= 1, f"{len(boxes)} box(es)")
+        crop = enhance_lineart(page.crop(boxes[0]))
+        norm = normalize_aspect(crop, "16:9")
+        bubbles = detect_bubbles(page)
+        cleaned = inpaint_local(page, bubbles[0]["mask"]) if bubbles else page
+        col = offline_colorize(cleaned, "sakuga-jjk")
+        check("Bubble clean + colorize", col.size[0] > 0 and norm.size[0] > 0, f"{len(bubbles)} bubble(s)")
+        from scripts.schemas import MangaPanel
+        panel = MangaPanel(id="p1-1", image="", mood="action", energy=0.2, radial=0.5, duration=5.0)
+        shots = expand_panel(panel, intensity="shonen")
+        check("Sakuga choreographer", len(shots) >= 3, f"{len(shots)} shots, impacts={sum(len(s.impacts) for s in shots)}")
+        sil = make_impact_silhouette(norm, seed=1)
+        fx = SakugaImpactFX(lambda t: norm.resize(size), size,
+                            [ImpactEvent(t=0.2, kind="heavy_punch", hit_stop_frames=3)], fps=24)
+        cam = VFXCamera(fx.render, size, [ImpactEvent(t=0.2, kind="heavy_punch", chromatic=True)],
+                        role="impact", intensity=1.0)
+        fr = anime_grade(SakugaFX(cam.render, size, [ImpactEvent(t=0.2)], intensity="shonen").render(0.22))
+        check("Impact / hit-stop / VFX camera", fr.size == size and sil.mode == "RGB")
+        chromatic_burst(fr, 0.8)
+        check("Styles include sakuga", "sakuga-jjk" in list_styles() and "sakuga-onepiece" in list_styles())
+    except Exception as e:  # noqa: BLE001
+        check("Sakuga modules", False, f"{type(e).__name__}: {e}")
+
     if not ff:
         print("\nSkipping MP4 render test: FFmpeg is required.", flush=True)
         return _summary()
@@ -224,9 +266,52 @@ def run(keep: bool = False, quick: bool = False, out_dir: str | None = None) -> 
             print(f"\n  Test clip kept: {clip_path}\n  With audio:     {mixed}", flush=True)
     except Exception as e:  # noqa: BLE001
         check("Render test", False, f"{type(e).__name__}: {e}")
-    finally:
-        if not keep and not out_dir:
-            shutil.rmtree(out_dir_p, ignore_errors=True)
+
+    # 10s offline Sakuga demo
+    print("\nSakuga demo", flush=True)
+    try:
+        from scripts.sakuga_pipeline import build_project, render_project
+        demo_page = out_dir_p / "_sakuga_page.png"
+        page = Image.new("RGB", (900, 1200), (245, 242, 235))
+        from PIL import ImageDraw
+        d = ImageDraw.Draw(page)
+        panels = [(40, 40, 860, 420), (40, 450, 430, 780), (460, 450, 860, 780), (40, 810, 860, 1160)]
+        for i, r in enumerate(panels):
+            d.rectangle(r, fill=(210, 210, 215), outline=(10, 10, 15), width=5)
+            # radial speed lines on panel 0 and 3
+            if i in (0, 3):
+                cx, cy = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
+                for a in range(0, 360, 8):
+                    import math as _m
+                    d.line([(cx, cy), (cx + 400 * _m.cos(_m.radians(a)), cy + 400 * _m.sin(_m.radians(a)))],
+                           fill=(20, 20, 25), width=2)
+            else:
+                for j in range(15):
+                    d.line([(r[0] + 20, r[1] + 20 + j * 18), (r[2] - 20, r[1] + 40 + j * 16)],
+                           fill=(40, 40, 45), width=2)
+        page.save(demo_page)
+        project = build_project([demo_page], style="sakuga-jjk", aspect="16:9", intensity="shonen",
+                                colorize=True, model="offline", beats=3)
+        sakuga_out = out_dir_p / "sakuga_demo.mp4"
+        # Cap duration for quick tests
+        for s in project.shots:
+            s.duration = min(float(s.duration), 1.2 if quick else 1.8)
+        summary = render_project(project, sakuga_out, seed=3, workers=1, preview=True,
+                                 max_cost=0.0, fx_intensity=1.0)
+        ok = sakuga_out.is_file() and sakuga_out.stat().st_size > 5_000
+        # ffprobe-ish via ffmpeg banner
+        probe = subprocess.run([ff, "-hide_banner", "-i", str(sakuga_out)],
+                               capture_output=True, text=True, errors="replace")
+        has_v = "Video:" in probe.stderr
+        check("Sakuga offline demo MP4", ok and has_v,
+              f"{summary.get('duration')}s, {summary.get('shots')} shots, {sakuga_out.stat().st_size // 1024} KB")
+        if keep:
+            print(f"  Sakuga demo kept: {sakuga_out}", flush=True)
+    except Exception as e:  # noqa: BLE001
+        check("Sakuga demo", False, f"{type(e).__name__}: {e}")
+
+    if not keep and not out_dir:
+        shutil.rmtree(out_dir_p, ignore_errors=True)
     return _summary()
 
 

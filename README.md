@@ -1,27 +1,32 @@
-# Anime Motion Studio
+# Anime Motion Studio (v2.0 Sakuga)
 
-A Claude Code plugin (`anime-motion-studio`) that turns **manga pages**, **photos** or a **text script** into
-anime MP4 videos. Manga panels get **real 2D animation** from an AI image-to-video model (fal.ai) that keeps the
-original art style, plus **synthesized sound effects** (hits, slashes, explosions, rumbles, wind, rain; no voices,
-no music) with impact frames synced to every hit. Everything except the AI animation runs offline with Python,
-Pillow, NumPy and FFmpeg.
+A Claude Code plugin (`anime-motion-studio`) that turns **manga fight pages**, **photos** or a **text script**
+into sakuga-grade anime MP4s — *One Piece* / *Jujutsu Kaisen*-style action when you want it.
 
 | Mode | Input | What you get |
 |---|---|---|
-| **manga** | pages, a folder of pages, or panels | Panel detection and reading order, AI animation of every panel (cached, parallel, cost-capped), per-panel sound effects and ambience, impact frames, camera shake, page-turn whips. Offline fallback: camera moves, speed lines, hand-drawn line boil |
-| **photo** | one or more images | Eased Ken Burns zoom/pan/drift with 2.5-D parallax (background, midground and foreground bands), particles, light rays, style grading |
-| **script** | JSON or text script, or an inline prompt | Storyboard (JSON + contact sheet), offline cel-shaded scene paintings with true multi-plane parallax, weather particles, ambience sound, captions, transitions |
+| **sakuga** | fight pages / panels | Panel extract → bubble clean → colorize → 3–5-shot choreography (Anticipation→Impact→Aftermath) → Wan/Kling/Seedance (or offline) → impact frames, hit-stop, shake, chromatic, debris/aura → auto-SFX @ −14 LUFS |
+| **manga** | pages or panels | Plan/I2V path with cached fal.ai animation, per-panel SFX, impact frames; offline Ken Burns + boil fallback |
+| **photo** | stills | Ken Burns + 2.5-D parallax, particles, style grading |
+| **script** | JSON / text / prompt | Storyboard + offline multi-plane scenes |
 
-All modes share the style engine, the atmosphere effects (dust, petals, embers, rain, snow and fireflies,
-plus glow, vignette, grain and transitions), H.264/yuv420p/faststart encoding, and the audio mixer
-(sound effects, optional voiceover and optional ducked music, loudness-normalized).
+**Offline-first:** unset API keys → full local path still works. Copy `.env.example` → `.env` for optional
+`FAL_KEY`, `KLING_API_KEY`, `SEEDANCE_API_KEY`, `FREESOUND_API_KEY`. Styles: `sakuga-jjk`, `sakuga-onepiece`,
+plus the classic presets.
+
+```bash
+py -3 scripts/cli.py --mode sakuga --input fight.png --style sakuga-jjk --intensity shonen --output outputs/fight.mp4
+py -3 scripts/cli.py --mode sakuga --input fight.png --draft --model wan   # cheap timing preview
+py -3 scripts/setup_free_audio.py                                          # assets/sfx + bgm folders
+```
 
 ---
 
 ## Prerequisites
 
 - **Python 3.9+**
-- **Pillow ≥ 9.1** and **NumPy ≥ 1.21**: `python -m pip install -r requirements.txt`
+- **Dependencies**: `python -m pip install -r requirements.txt`
+  (Pillow, NumPy, OpenCV headless, requests, python-dotenv, pydantic, scipy)
 - **FFmpeg** with libx264 (any recent build):
 
 | OS | Command |

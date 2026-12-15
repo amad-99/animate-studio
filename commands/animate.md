@@ -1,6 +1,6 @@
 ---
-description: Animate a photo, manga pages, or a text script into an anime-styled MP4 (manga panels get real 2D animation and sound effects)
-argument-hint: "[photo|manga|script] <input...> [--style cel-classic|ghibli-painterly|shonen-dramatic] [--anim-model h3max|flux3max|kling4] [--duration N]"
+description: Animate a photo, manga pages, fight panels (sakuga), or a text script into an anime-styled MP4
+argument-hint: "[photo|manga|sakuga|script] <input...> [--style sakuga-jjk|sakuga-onepiece|cel-classic|…] [--model auto|wan|kling|seedance|offline] [--intensity shonen] [--draft]"
 ---
 
 # /animate
@@ -14,34 +14,32 @@ User request: $ARGUMENTS
 
 1. **Work out the mode** from the arguments or the conversation:
    - `photo`: image file(s) to animate.
-   - `manga`: manga or comic pages, a folder of pages, or panels.
+   - `manga`: manga or comic pages (panel plan + optional cloud I2V).
+   - `sakuga`: fight / action panels → Anticipation→Impact→Aftermath choreography, impact frames, VFX, SFX.
    - `script`: a prompt, story or script file (`.json`, `.txt`, `.md`), or inline text.
-   If no mode word is given, infer it: image paths mean photo, unless the user says manga, comic or panels;
-   text or a script file means script. If there is no input at all, ask what to animate.
+   If the user says fight, clash, sakuga, JJK, One Piece action, or choreography → prefer `sakuga`.
 2. **Check the environment once.** Run
    `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --self-test --quick`, using `python` or `py -3` if
-   `python3` is unavailable. If FFmpeg, Pillow or NumPy are missing, tell the user the exact install command
-   from the skill and wait for approval. For manga, note whether the fal.ai key check passed.
-3. **Manga:** follow the skill's plan, look, render workflow. Write the plan with `--plan-out`, read every
-   panel image, fill in `motion_prompt`, `sfx` and `ambience` per panel, then render with `--plan`. If
-   `FAL_KEY` is not set, explain that the result is offline motion only and how to get real animation.
-   Confirm the estimated cost with the user before the first paid render.
-4. **Photo / script:** render directly:
+   `python3` is unavailable. Install from `requirements.txt` if needed. Note whether `FAL_KEY` is set.
+3. **Sakuga (fights):** act as Sakuga Director — inspect panels, propose the shot breakdown, pick model per shot
+   (`--draft` / Wan for cheap timing, Kling for action, Seedance for multi-character, `offline` without keys).
+   Confirm cost before paid renders.
    ```
-   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --mode <photo|script> --input <input...> \
-       [--style <preset>] [--duration <seconds>] [--fps <n>] [--voiceover <file>] [--bgm <file>] \
-       [--output outputs/<name>.mp4]
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --mode sakuga --input <page.png> \
+       --style sakuga-jjk --intensity shonen --model auto --impact-frames --auto-sfx \
+       [--draft] [--motion-ref duel.mp4] [--char-ref hero.png] [--bgm battle.mp3] \
+       --output outputs/fight.mp4
    ```
-   Pass through any extra flags the user gave (`--aspect 9:16`, `--preview`, `--motion`, `--storyboard-only` …).
-   Run `--list-styles` if the user asks what looks exist. Never add background music unless asked.
-5. **Report** from the final JSON line: the output path, duration, resolution and style. For manga, say
-   whether panels were AI-animated and what it cost. In script mode, also report the storyboard contact sheet.
-   If the JSON contains `"error"`, explain the fix and retry.
+4. **Manga:** plan → look → render with `--plan-out` / `--plan` as in the skill.
+5. **Photo / script:** render directly with the matching `--mode`.
+6. **Report** the final JSON: output path, duration, shots/panels, style, model, cost.
 
 ## Examples
 
+- `/animate sakuga ./fight-page.png --style sakuga-jjk --intensity shonen`
+- `/animate sakuga page.png --draft --model wan`
+- `/animate sakuga duel.png --model kling --motion-ref ./kick.mp4 --char-ref hero.png`
 - `/animate manga ./chapter-01`
 - `/animate manga page.png --anim-model flux3max --color-mode anime`
 - `/animate photo hero.png --style shonen-dramatic --duration 6`
 - `/animate script ${CLAUDE_PLUGIN_ROOT}/examples/sample_script.json`
-- `/animate a quiet sunset over the sea, then a rainy neon city at night`

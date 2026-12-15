@@ -1,4 +1,7 @@
 outputs/
+work/
+.cache/
+.env
 __pycache__/
 *.py[cod]
 .venv/
@@ -12,4 +15,5 @@ frames/
 *.silent.mp4
 *.tmp
 tmp/
+.pytest_cache/
 .claude/settings.local.json

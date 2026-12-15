@@ -4,18 +4,19 @@
     "name": "amad-99"
   },
   "metadata": {
-    "description": "Anime Motion Studio: anime-styled video from photos, manga and scripts."
+    "description": "Anime Motion Studio: sakuga-grade anime from manga, photos and scripts."
   },
   "plugins": [
     {
       "name": "anime-motion-studio",
       "source": "./",
-      "description": "Turn manga pages into real 2D anime animation (AI image-to-video, original art style kept) with synthesized sound effects and impact frames; also animates photos and written scripts. Sound effects, motion and encoding run offline with Pillow, NumPy and FFmpeg.",
-      "version": "1.1.0",
+      "description": "Sakuga-grade anime pipeline: fight choreography, impact frames, multi-model AI video with offline fallback, and synced SFX.",
+      "version": "2.0.0",
       "license": "MIT",
       "keywords": [
         "anime",
         "animation",
+        "sakuga",
         "video",
         "manga",
         "ken-burns",

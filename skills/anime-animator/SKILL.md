@@ -1,13 +1,13 @@
 ---
 name: anime-animator
-description: Turn a photo, manga panels/pages, or a short text script into an anime-styled MP4 video. Manga panels get real AI 2D animation (fal.ai image-to-video, original art style kept) with synthesized sound effects and impact frames; photos get Ken Burns and 2.5-D parallax; scripts become painted multi-scene clips with ambience. Use when the user asks to animate an image or artwork, bring a manga page or comic panels to life, make an anime-style clip, AMV-style edit, or a multi-scene anime video from a prompt or script.
+description: Sakuga-grade anime from manga fight panels, photos, or scripts. Fight mode expands panels into Anticipation→Impact→Aftermath shots with impact frames, hit-stop, debris VFX and synced SFX; optional Wan/Kling/Seedance via fal.ai with full offline fallback. Use for sakuga, JJK/One Piece-style action, manga animation, AMVs, or multi-scene anime clips.
 ---
 
 # Anime Animator
 
-Everything runs through one CLI, `${CLAUDE_PLUGIN_ROOT}/scripts/cli.py` (Python 3 with Pillow and NumPy,
-and FFmpeg for MP4). Only real manga animation uses the network (fal.ai, when the user has set `FAL_KEY`).
-Everything else, including all sound effects, is generated locally.
+Everything runs through one CLI, `${CLAUDE_PLUGIN_ROOT}/scripts/cli.py` (Python 3 with Pillow, NumPy,
+OpenCV, and FFmpeg for MP4). Cloud video needs `FAL_KEY` (or provider keys). Without keys the full
+offline path still runs: panel extract, colorize tint, choreography, impact frames, VFX, synth SFX.
 
 ## 0. Before the first render
 
@@ -26,20 +26,49 @@ Everything else, including all sound effects, is generated locally.
 
 | The user gives… | Mode | Key options |
 |---|---|---|
+| Fight / action manga panels, sakuga, JJK/OP energy | `--mode sakuga` | `--intensity`, `--model`, `--draft`, `--motion-ref`, `--char-ref` |
 | One or more photos / illustrations | `--mode photo` | `--motion`, `--focus x,y`, `--caption` (repeat per image) |
-| Manga pages, a folder of pages, or cropped panels | `--mode manga` | `--plan-out` / `--plan`, `--anim-model`, `--ltr`, `--color-mode` |
+| Manga pages (plan + I2V) | `--mode manga` | `--plan-out` / `--plan`, `--anim-model`, `--ltr`, `--color-mode` |
 | A prompt, story idea, or script (text or JSON) | `--mode script` | `--storyboard-only`, `--use-api`, `--fit-voiceover` |
 
-Shared options: `--style`, `--duration` (target total seconds), `--fps`, `--voiceover`, `--bgm`,
-`--output`, `--aspect 16:9|9:16|1:1|4:3|21:9`, `--preview` (fast half-res draft), `--particles`,
-`--transition`, `--seed`.
+Shared options: `--style`, `--duration`, `--fps`, `--voiceover`, `--bgm`, `--output`,
+`--aspect 16:9|9:16|2.39:1|1:1|4:3|21:9`, `--preview`, `--particles`, `--transition`, `--seed`.
 
 ### Choosing a style (`--style`)
 Run `PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --list-styles` to see the presets, or match the request's mood:
-- `cel-classic`: crisp TV-anime cel look, bold lines, clean highlights, light dust. This is the default.
-- `ghibli-painterly`: soft, warm, pastoral. Gentle camera, petals, light rays, soft bloom.
-- `shonen-dramatic`: action and intensity. Punchy contrast, halftone shadows, rim light, embers, shake, wipe and flash cuts.
-A path to a custom JSON preset also works (see the README's "Custom style presets" section).
+- `sakuga-jjk`: high-contrast cyan rim, electric aura, aggressive hit-stop (default for fights).
+- `sakuga-onepiece`: warm rim, bold impact silhouettes, elastic smear, debris.
+- `cel-classic`: crisp TV-anime cel look. Default for photo/script when unspecified.
+- `ghibli-painterly`: soft, warm, pastoral.
+- `shonen-dramatic`: punchy contrast, embers, wipe/flash cuts.
+
+## 1b. Mode (sakuga): Sakuga Director
+
+Act as a **Sakuga Director**. Inspect the user's manga page, propose the shot breakdown
+(Anticipation → Dash/Windup → Impact/Clash → Follow-Through → Aftermath), pick the best model
+per shot, then invoke the CLI.
+
+```
+PY "${CLAUDE_PLUGIN_ROOT}/scripts/cli.py" --mode sakuga --input "fight.png" \
+  --style sakuga-jjk --intensity shonen --model auto --output "outputs/fight.mp4"
+```
+
+Pipeline (all offline unless keys exist):
+1. Extract panels (OpenCV + RTL) → `work/<id>/panels.json`
+2. Detect/inpaint bubbles; optional OCR placeholders for dialogue
+3. Colorize (cloud if configured, else duotone cel tint)
+4. Character bank from `--char-ref` or auto-crops
+5. Choreograph 3–5 shots per action panel with `ImpactEvent` timestamps
+6. Route models: `--draft`/Wan cheap preview · Kling for fights · Seedance for multi-char · `offline` without keys
+7. Conform to 24fps (on-twos for fast beats) · impact frames · hit-stop · shake · chromatic · debris
+8. Auto-SFX (synth + optional Freesound) · loudnorm −14 LUFS · optional `--bgm`
+
+Flags: `--draft`, `--model auto|wan|kling|seedance|offline`, `--motion-ref`, `--char-ref` (repeatable),
+`--intensity mild|shonen|seinen`, `--aspect`, `--impact-frames` / `--no-impact-frames`, `--auto-sfx`,
+`--colorize`, `--beats 3..5`, `--reading-order rtl|ltr`.
+
+Copy `.env.example` → `.env` for `FAL_KEY`, `FREESOUND_API_KEY`, etc. Run
+`PY "${CLAUDE_PLUGIN_ROOT}/scripts/setup_free_audio.py"` for free SFX/BGM folders.
 
 ## 2. Mode (a): photo
 

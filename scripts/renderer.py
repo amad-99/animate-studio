@@ -317,3 +317,39 @@ class VideoFileClip:
     def render(self, t: float) -> Image.Image:
         i = min(len(self.frames) - 1, max(0, int(t * self.fps)))
         return Image.fromarray(np.asarray(self.frames[i]))
+
+
+def conform_fps(src, dest, fps: int = 24, on_twos: bool = False) -> Path:
+    """Conform AI video (often 30fps) to 24fps anime cadence; optional step to 12fps (on 2s)."""
+    src, dest = Path(src), Path(dest)
+    ff = find_ffmpeg()
+    if not ff:
+        raise RuntimeError("FFmpeg required for frame-rate conforming")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    target = 12 if on_twos else fps
+    # fps filter + optional framestep feel via minterpolate-less nearest
+    vf = f"fps={target}"
+    if on_twos:
+        # Hold each frame for 2 ticks when played back at 24
+        vf = f"fps=12,fps={fps}"
+    cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
+           "-vf", vf, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+           "-an", "-movflags", "+faststart", str(dest)]
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=600)
+    if r.returncode != 0:
+        raise RuntimeError(f"conform_fps failed: {r.stderr}")
+    return dest
+
+
+def extract_native_audio(src, dest) -> Path | None:
+    """Pull the audio stream from a native-audio AI clip (e.g. Seedance)."""
+    src, dest = Path(src), Path(dest)
+    ff = find_ffmpeg()
+    if not ff:
+        return None
+    cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
+           "-vn", "-acodec", "pcm_s16le", "-ar", "48000", "-ac", "2", str(dest)]
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=120)
+    if r.returncode != 0 or not dest.is_file() or dest.stat().st_size < 64:
+        return None
+    return dest

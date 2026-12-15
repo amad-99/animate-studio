@@ -1,3 +1,3 @@
-"""Anime Motion Studio: offline anime-style video generation engines."""
+"""Anime Motion Studio: sakuga-grade anime production pipeline (offline-capable)."""
 
-__version__ = "1.1.0"
+__version__ = "2.0.0"

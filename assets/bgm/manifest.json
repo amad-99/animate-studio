@@ -1,0 +1,9 @@
+{
+  "_readme": "Drop royalty-free battle / anime-opening loops here. Point --bgm at a file.",
+  "default_battle": "",
+  "sources": [
+    "https://pixabay.com/music/search/battle/",
+    "https://pixabay.com/music/search/anime/",
+    "https://mixkit.co/free-stock-music/tag/action/"
+  ]
+}

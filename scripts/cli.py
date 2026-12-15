@@ -31,8 +31,9 @@ from scripts.ken_burns import MOTIONS, KenBurns, LayeredParallax, prepare_source
 from scripts.renderer import CaptionTrack, Clip, Timeline, encode, find_ffmpeg, log  # noqa: E402
 from scripts.style_engine import StyleEngine, list_styles, load_style  # noqa: E402
 
-MODES = ["photo", "manga", "script"]
-ASPECTS = {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (1080, 1080), "4:3": (1024, 768), "21:9": (1680, 720)}
+MODES = ["photo", "manga", "script", "sakuga"]
+ASPECTS = {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (1080, 1080), "4:3": (1024, 768),
+           "21:9": (1680, 720), "2.39:1": (1920, 804)}
 
 
 # ----------------------------------------------------------------------------- shared helpers
@@ -228,6 +229,38 @@ def run_manga(args):
     return deliver(clips, args, size, fps, engine, extra)
 
 
+# ----------------------------------------------------------------------------- mode (d): sakuga
+def run_sakuga(args):
+    """Full sakuga fight pipeline (offline-capable)."""
+    from scripts.config import get_config
+    from scripts.sakuga_pipeline import build_project, render_project
+
+    get_config().ensure_dirs()
+    style = args.style or "sakuga-jjk"
+    rtl = not args.ltr
+    intensity = args.intensity or "shonen"
+    model = args.model or ("wan" if args.draft else "auto")
+    if args.animate == "off" or model == "offline":
+        model = "offline"
+    project = build_project(
+        args.input, style=style, aspect=args.aspect, rtl=rtl, intensity=intensity,
+        erase_bubbles=not args.keep_bubbles, colorize=args.color_mode == "anime" or args.colorize,
+        char_refs=args.char_ref, draft=bool(args.draft), model=model, beats=args.beats,
+    )
+    out = output_path(args)
+    args.output = str(out)
+    summary = render_project(
+        project, out, seed=args.seed, workers=args.anim_workers,
+        impact_frames=args.impact_frames and not args.no_impact_frames,
+        auto_sfx=args.auto_sfx and not args.no_sfx, bgm=args.bgm, motion_ref=args.motion_ref,
+        preview=args.preview, max_cost=args.max_cost, no_sfx=args.no_sfx,
+        sfx_volume=args.sfx_volume, fx_intensity=args.fx_intensity,
+    )
+    summary["mode"] = "sakuga"
+    print(json.dumps(summary))
+    return summary
+
+
 # ----------------------------------------------------------------------------- mode (c): script
 def scene_sound(s):
     """Ambience beds and one-shots that match a script scene's setting, time and weather."""
@@ -371,8 +404,7 @@ def build_parser():
         description="Anime-style motion video generator (photo / manga / script modes).",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    p.add_argument("--mode", choices=MODES, help="photo: animate still image(s); manga: sequence panels; "
-                                                 "script: text/JSON script -> multi-scene video")
+    p.add_argument("--mode", choices=MODES, help="photo / manga / script / sakuga (fight choreography pipeline)")
     p.add_argument("--input", "-i", nargs="+", action="extend", default=None,
                    help="image(s) / page(s) / folder / script file, or inline script text in script mode")
     p.add_argument("--output", "--out", "-o", default=None, help="output .mp4 (default outputs/<mode>_<time>.mp4)")
@@ -408,7 +440,10 @@ def build_parser():
     a.add_argument("--caption", action="append", help="caption for each image (repeatable)")
 
     m = p.add_argument_group("manga mode")
-    m.add_argument("--ltr", action="store_true", help="left-to-right reading order (default right-to-left)")
+    m.add_argument("--ltr", action="store_true",
+                   help="left-to-right reading order / --reading-order ltr (default right-to-left)")
+    m.add_argument("--reading-order", choices=["rtl", "ltr"], default=None,
+                   help="panel reading order (overrides --ltr)")
     m.add_argument("--panel-duration", type=float, default=None, help="base seconds per panel")
     m.add_argument("--speed-lines", choices=["auto", "always", "never"], default=None)
     m.add_argument("--establish", action="store_true", help="show each full page before its panels")
@@ -429,6 +464,21 @@ def build_parser():
     m.add_argument("--boil", type=float, default=1.0, help="hand-drawn line boil on offline panels (0 = off)")
     m.add_argument("--fx-intensity", type=float, default=1.0, help="impact frame / shake strength (0 = off)")
 
+    k = p.add_argument_group("sakuga pipeline")
+    k.add_argument("--draft", action="store_true", help="cheap Wan/draft preview path")
+    k.add_argument("--model", default=None,
+                   help="auto|wan|kling|seedance|offline (or anim preset id)")
+    k.add_argument("--motion-ref", default=None, help="martial-arts / motion-control reference video")
+    k.add_argument("--char-ref", action="append", default=None, help="character reference image (repeatable)")
+    k.add_argument("--intensity", choices=["mild", "shonen", "seinen"], default=None,
+                   help="VFX / gore / debris intensity")
+    k.add_argument("--impact-frames", action="store_true", default=True, help="enable sakuga impact frames")
+    k.add_argument("--no-impact-frames", action="store_true", help="disable impact silhouettes / hit-stop")
+    k.add_argument("--auto-sfx", action="store_true", default=True, help="map impacts to SFX automatically")
+    k.add_argument("--colorize", action="store_true", help="force offline/cloud manga colorization")
+    k.add_argument("--keep-bubbles", action="store_true", help="do not inpaint speech bubbles")
+    k.add_argument("--beats", type=int, default=None, help="shots per action panel (3–5)")
+
     s = p.add_argument_group("script mode")
     s.add_argument("--storyboard-only", action="store_true", help="write storyboard JSON + contact sheet only")
     s.add_argument("--use-api", action="store_true", help="use ANIME_IMAGE/VIDEO_API_URL hooks if configured")
@@ -446,18 +496,23 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        from scripts.config import get_config
+        get_config()  # load .env early
         if args.self_test:
             from scripts.self_test import run
             sys.exit(run(keep=args.keep, quick=args.quick))
         if args.list_styles:
             return list_styles_cmd()
+        if getattr(args, "reading_order", None) == "ltr":
+            args.ltr = True
         if args.plan and not args.mode:
             args.mode = "manga"
         if not args.mode or not (args.input or (args.mode == "manga" and args.plan)):
             parser.error("--mode and --input are required (or use --list-styles / --self-test)")
         if args.duration is not None and args.duration <= 0:
             parser.error("--duration must be positive")
-        return {"photo": run_photo, "manga": run_manga, "script": run_script}[args.mode](args)
+        return {"photo": run_photo, "manga": run_manga, "script": run_script,
+                "sakuga": run_sakuga}[args.mode](args)
     except (FileNotFoundError, ValueError) as e:
         log(f"error: {e}")
         print(json.dumps({"error": str(e)}))

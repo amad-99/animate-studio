@@ -1,7 +1,7 @@
 {
   "name": "anime-motion-studio",
-  "version": "1.1.0",
-  "description": "Turn manga pages into real 2D anime animation (AI image-to-video, original art style kept) with synthesized sound effects and impact frames; also animates photos and written scripts. Sound effects, motion and encoding run offline with Pillow, NumPy and FFmpeg.",
+  "version": "2.0.0",
+  "description": "Sakuga-grade anime pipeline: manga fight choreography, impact frames, hit-stop, debris VFX, multi-model AI video (Wan/Kling/Seedance via fal) with full offline fallback, synthesized + Freesound SFX, and synced sound design.",
   "author": {
     "name": "amad-99"
   },
@@ -9,6 +9,7 @@
   "keywords": [
     "anime",
     "animation",
+    "sakuga",
     "video",
     "manga",
     "ken-burns",
@@ -16,7 +17,9 @@
     "ffmpeg",
     "storyboard",
     "sound-effects",
-    "image-to-video"
+    "image-to-video",
+    "jujutsu-kaisen",
+    "one-piece"
   ],
   "icon": ".claude-plugin/icon.png",
   "homepage": "https://github.com/amad-99/animate-studio",

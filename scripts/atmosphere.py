@@ -13,8 +13,10 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from scripts.ken_burns import ease
 
-PARTICLE_KINDS = ["none", "dust", "petals", "embers", "rain", "snow", "fireflies"]
+PARTICLE_KINDS = ["none", "dust", "petals", "embers", "rain", "snow", "fireflies",
+                  "debris", "dust_cloud", "sparks", "electric"]
 TRANSITIONS = ["cut", "crossfade", "fade", "flash", "wipe", "wipe-left", "wipe-up", "wipe-down", "whip", "zoom"]
+INTENSITY_LEVELS = ["mild", "shonen", "seinen"]
 
 # count is per 1280x720 at density 1.0; speeds are in frame-heights per second
 _KINDS = {
@@ -31,6 +33,14 @@ _KINDS = {
                       alpha=(160, 235), colors=[(255, 255, 255), (235, 242, 255)], glow=0.25),
     "fireflies": dict(count=30,  size=(1.8, 3.6), vx=(-0.01, 0.01), vy=(-0.01, 0.01), sway=0.05, freq=(0.1, 0.3),
                       alpha=(200, 255), colors=[(210, 255, 120), (240, 255, 160)], glow=1.5),
+    "debris":    dict(count=55,  size=(3.0, 10.0), vx=(-0.25, 0.25), vy=(-0.35, -0.05), sway=0.02, freq=(0.5, 1.2),
+                      alpha=(180, 255), colors=[(90, 70, 50), (120, 100, 70), (60, 50, 40), (160, 140, 110)], glow=0.0),
+    "dust_cloud": dict(count=40, size=(8.0, 22.0), vx=(-0.04, 0.04), vy=(-0.02, 0.03), sway=0.03, freq=(0.2, 0.5),
+                       alpha=(40, 110), colors=[(180, 170, 150), (140, 130, 115)], glow=0.0),
+    "sparks":    dict(count=80,  size=(1.2, 3.0), vx=(-0.15, 0.15), vy=(-0.4, -0.1), sway=0.01, freq=(1.0, 2.5),
+                      alpha=(200, 255), colors=[(255, 220, 80), (255, 140, 40), (255, 255, 200)], glow=1.4),
+    "electric":  dict(count=25,  size=(2.0, 5.0), vx=(-0.08, 0.08), vy=(-0.08, 0.08), sway=0.08, freq=(2.0, 5.0),
+                      alpha=(180, 255), colors=[(120, 220, 255), (200, 240, 255), (80, 160, 255)], glow=1.6),
 }
 
 
@@ -242,3 +252,127 @@ def transition(kind: str, a: Image.Image, b: Image.Image, p: float) -> Image.Ima
         za = a.crop((int((w - cw) / 2), int((h - ch) / 2), int((w + cw) / 2), int((h + ch) / 2))).resize(a.size)
         return Image.blend(za, b, ease("ease_in_out", p))
     return Image.blend(a, b, ease("ease_in_out", p))  # crossfade
+
+
+# ----------------------------------------------------------------------------- sakuga VFX overlays
+def shockwave_ring(frame: Image.Image, t: float, t0: float, center=(0.5, 0.5),
+                   strength: float = 1.0) -> Image.Image:
+    """Expanding shockwave ring at impact time ``t0``."""
+    age = t - t0
+    if age < 0 or age > 0.55 or strength <= 0:
+        return frame
+    w, h = frame.size
+    cx, cy = center[0] * w, center[1] * h
+    progress = age / 0.55
+    radius = progress * math.hypot(w, h) * 0.55
+    alpha = int(220 * (1 - progress) * strength)
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(overlay)
+    for i, col in enumerate([(255, 255, 255, alpha), (255, 200, 120, alpha // 2)]):
+        r = radius - i * 6
+        if r > 2:
+            d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=col, width=max(2, int(4 * strength * (1 - progress))))
+    return Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
+
+
+def ink_splatter(frame: Image.Image, t: float, t0: float, seed: int = 0, strength: float = 1.0,
+                 crimson: bool = True) -> Image.Image:
+    """Stylized crimson/ink splatter overlay (toggleable gore accent)."""
+    age = t - t0
+    if age < 0 or age > 0.7 or strength <= 0:
+        return frame
+    w, h = frame.size
+    rng = np.random.default_rng(seed + int(t0 * 100))
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(overlay)
+    fade = (1 - age / 0.7) * strength
+    n = int(18 * strength)
+    for _ in range(n):
+        x = rng.uniform(0.2, 0.8) * w
+        y = rng.uniform(0.2, 0.8) * h
+        r = rng.uniform(3, 18) * (w / 1280) * (0.6 + 0.4 * fade)
+        if crimson:
+            col = (int(rng.uniform(140, 200)), int(rng.uniform(10, 40)), int(rng.uniform(20, 50)),
+                   int(180 * fade))
+        else:
+            col = (15, 12, 20, int(200 * fade))
+        d.ellipse([x - r, y - r, x + r, y + r], fill=col)
+        # drip
+        if rng.random() > 0.5:
+            d.ellipse([x - r * 0.3, y + r, x + r * 0.3, y + r * rng.uniform(1.5, 3)], fill=col)
+    return Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
+
+
+def electric_arcs(frame: Image.Image, t: float, seed: int = 0, strength: float = 1.0,
+                  center=(0.5, 0.5)) -> Image.Image:
+    if strength <= 0.01:
+        return frame
+    w, h = frame.size
+    rng = np.random.default_rng(seed + int(t * 12))
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(overlay)
+    cx, cy = center[0] * w, center[1] * h
+    for _ in range(int(8 * strength)):
+        ang = rng.uniform(0, math.tau)
+        length = rng.uniform(0.1, 0.35) * math.hypot(w, h)
+        pts = [(cx, cy)]
+        x, y = cx, cy
+        for _s in range(rng.integers(4, 8)):
+            x += math.cos(ang) * length / 6 + rng.uniform(-8, 8)
+            y += math.sin(ang) * length / 6 + rng.uniform(-8, 8)
+            ang += rng.uniform(-0.6, 0.6)
+            pts.append((x, y))
+        col = (120, 220, 255, int(rng.uniform(140, 230) * strength))
+        d.line(pts, fill=col, width=max(1, int(2 * w / 1280)))
+    return Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
+
+
+class SakugaFX:
+    """Debris, shockwaves, electric aura, ink/crimson splatter keyed to impacts."""
+
+    def __init__(self, render, size, events=None, intensity: str = "shonen", seed: int = 0,
+                 electric: bool = False, splatter: bool = False, focus=(0.5, 0.5)):
+        self.base = render
+        self.w, self.h = size
+        self.events = events or []
+        self.intensity = intensity if intensity in INTENSITY_LEVELS else "shonen"
+        self.seed = seed
+        self.electric = electric
+        self.splatter = splatter or intensity == "seinen"
+        self.focus = focus
+        mult = {"mild": 0.45, "shonen": 1.0, "seinen": 1.25}[self.intensity]
+        self.debris = ParticleSystem("debris", size, density=0.7 * mult, seed=seed + 3)
+        self.dust = ParticleSystem("dust_cloud", size, density=0.5 * mult, seed=seed + 5)
+        self.sparks = ParticleSystem("sparks", size, density=0.6 * mult, seed=seed + 7)
+
+    def render(self, t: float) -> Image.Image:
+        img = self.base(t)
+        k = {"mild": 0.45, "shonen": 1.0, "seinen": 1.25}[self.intensity]
+        active = False
+        for e in self.events:
+            et = float(e.t if hasattr(e, "t") else e.get("t", 0))
+            if 0 <= (t - et) < 0.9:
+                active = True
+                img = shockwave_ring(img, t, et, self.focus, strength=k)
+                if self.splatter:
+                    crimson = self.intensity == "seinen"
+                    img = ink_splatter(img, t, et, seed=self.seed, strength=0.7 * k, crimson=crimson)
+        if active:
+            img = self.debris.render(img, t)
+            img = self.dust.render(img, t)
+            img = self.sparks.render(img, t)
+        if self.electric and active:
+            img = electric_arcs(img, t, seed=self.seed, strength=k, center=self.focus)
+        return img
+
+
+def anime_grade(frame: Image.Image, bloom: float = 0.35, grain: float = 0.03, seed: int = 0,
+                frame_index: int = 0) -> Image.Image:
+    """Unified final LUT-ish grade: bloom/halation on highlights + fine grain."""
+    img = glow(frame, threshold=0.72, radius=11, strength=bloom) if bloom > 0 else frame.convert("RGB")
+    if grain <= 0:
+        return img
+    rng = np.random.default_rng(seed * 10007 + frame_index)
+    a = np.asarray(img, dtype=np.float32)
+    noise = rng.normal(0, grain * 255, a.shape).astype(np.float32)
+    return Image.fromarray(np.clip(a + noise, 0, 255).astype(np.uint8))
